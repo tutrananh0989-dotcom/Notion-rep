@@ -1,0 +1,16 @@
+{
+  "name": "study-desk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A local-first personal study and task workspace",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js && node --check public/js/app.js && node --check public/js/api.js && node --check public/js/forms.js && node --check public/js/icons.js && node --check public/js/ui.js && node --check public/js/views.js"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "multer": "^2.1.1"
+  }
+}

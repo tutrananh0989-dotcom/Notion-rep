@@ -1,0 +1,211 @@
+import {
+  action, dateKey, dueLabel, empty, formatDay, html, icon, iconAction, option, priorities,
+  priorityBadge, sizeLabel, statusBadge, statuses, subjectMark, subjectUrl,
+} from './ui.js';
+
+const upcomingDeadline = task => task.status !== 'Done' && task.deadline >= dateKey();
+const soon = task => upcomingDeadline(task) && task.deadline <= dateKey(6);
+
+function checkbox(task) {
+  return '<input class="task-check" type="checkbox" data-toggle-task="' + html(task.id) + '"' +
+    (task.status === 'Done' ? ' checked' : '') + ' aria-label="Mark ' + html(task.title) +
+    (task.status === 'Done' ? ' incomplete' : ' complete') + '">';
+}
+
+function taskTitle(task, mobileSubject) {
+  return '<div class="task-name">' + checkbox(task) + '<div><a class="' + (task.status === 'Done' ? 'completed-title' : '') +
+    '" href="#/tasks/' + html(task.id) + '">' + html(task.title) + '</a>' +
+    (mobileSubject ? '<small class="dashboard-mobile-subject">' + html(mobileSubject.name) + '</small>' : '') + '</div></div>';
+}
+
+function subjectLabel(subject) {
+  return subject ? '<a class="subject-label" href="' + subjectUrl(subject.id) + '">' +
+    subjectMark(subject, 'tiny-mark') + '<span>' + html(subject.name) + '</span></a>' : '—';
+}
+
+function dashboardCard(subject, tasks) {
+  const completed = tasks.filter(task => task.status === 'Done').length;
+  const progress = tasks.length ? Math.round(completed / tasks.length * 100) : 0;
+  const upcoming = tasks.filter(upcomingDeadline).length;
+  return '<article class="subject-card tone-' + html(subject.color) + '"><a href="' + subjectUrl(subject.id) +
+    '" class="card-link"><div class="card-top">' + subjectMark(subject) + '<span class="card-arrow">' +
+    icon('arrow-up-right') + '</span></div><h3>' + html(subject.name) + '</h3><p class="card-description">' +
+    html(subject.description || 'No description') + '</p><div class="card-progress"><span>Progress</span><strong>' +
+    progress + '%</strong></div><progress max="100" value="' + progress + '" aria-label="Task completion"></progress>' +
+    '<div class="card-footer"><span>' + icon('circle-check') + completed + '/' + tasks.length + ' tasks done</span><span>' +
+    icon('calendar-days') + upcoming + ' upcoming</span></div></a></article>';
+}
+
+function metric(glyph, color, count, label) {
+  return '<div class="metric"><span class="metric-icon tone-' + color + '">' + icon(glyph) + '</span>' +
+    '<div><strong>' + count + '</strong><span>' + html(label) + '</span></div></div>';
+}
+
+export function dashboard(data) {
+  const openTasks = data.tasks.filter(task => task.status !== 'Done');
+  const upcoming = openTasks.filter(upcomingDeadline)
+    .sort((a, b) => a.deadline.localeCompare(b.deadline)).slice(0, 4);
+  const today = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date());
+  const cards = data.subjects.map(subject => dashboardCard(subject,
+    data.tasks.filter(task => task.subjectId === subject.id)));
+  return '<section class="hero" aria-labelledby="dashboard-title"><div class="hero-art" aria-hidden="true"></div>' +
+    '<div class="hero-content"><div class="hero-date">' + icon('calendar-days') + html(today) +
+    '</div><h1 id="dashboard-title">Study Dashboard</h1><p>Organize your subjects, tasks, and study materials.</p></div></section>' +
+    '<section class="metrics" aria-label="Workspace overview">' +
+    metric('book-open', 'sage', data.subjects.length, 'Subjects') +
+    metric('list-todo', 'lavender', openTasks.length, 'Open tasks') +
+    metric('calendar-days', 'peach', data.tasks.filter(soon).length, 'Due in the next 7 days') +
+    '</section><section class="dashboard-section" aria-labelledby="subject-heading"><div class="section-heading">' +
+    '<h2 id="subject-heading">My subjects</h2>' + action('New subject', 'new-subject', { glyph: 'plus', style: 'primary' }) +
+    '</div>' + (cards.length ? '<div class="subject-grid">' + cards.join('') + '</div>' :
+      empty('book-open', 'No subjects yet', 'Create a subject to start organizing your study work.')) +
+    '</section><section class="dashboard-section" aria-labelledby="upcoming-heading"><div class="section-heading">' +
+    '<h2 id="upcoming-heading">Upcoming deadlines</h2><a href="#/tasks" class="text-link">View all tasks ' +
+    icon('arrow-right') + '</a></div>' +
+    (upcoming.length ? '<div class="table-frame"><table class="task-table dashboard-table">' +
+      '<thead><tr><th scope="col">Task</th><th scope="col">Subject</th><th scope="col">Priority</th><th scope="col">Due date</th></tr></thead><tbody>' +
+      upcoming.map(task => {
+        const subject = data.subjects.find(item => item.id === task.subjectId);
+        return '<tr><td>' + taskTitle(task, subject) + '</td><td>' + subjectLabel(subject) + '</td><td>' +
+          priorityBadge(task.priority) + '</td><td class="date-cell">' + html(dueLabel(task.deadline)) + '</td></tr>';
+      }).join('') +
+      '</tbody></table></div>' : empty('calendar-days', 'No upcoming deadlines', 'Tasks with future deadlines appear here.')) +
+    '</section>';
+}
+
+function pageHeading(title, description, { art = '', controls = '' } = {}) {
+  return '<div class="page-heading"><div class="page-heading-copy">' + art + '<div><h1>' + html(title) +
+    '</h1>' + (description ? '<p>' + html(description) + '</p>' : '') + '</div></div>' + controls + '</div>';
+}
+
+function taskFilters(filters, subjectId) {
+  return '<div class="task-tools"><label class="filter-search">' + icon('search') +
+    '<span class="sr-only">Search tasks</span><input type="search" id="task-search" placeholder="Search tasks…" value="' +
+    html(filters.search) + '"></label><div class="filter-select"><select id="task-status" aria-label="Status">' +
+    option('', 'All statuses', filters.status) + statuses.map(status => option(status, status, filters.status)).join('') +
+    '</select></div><div class="filter-select"><select id="task-priority" aria-label="Priority">' +
+    option('', 'All priorities', filters.priority) + priorities.map(priority => option(priority, priority, filters.priority)).join('') +
+    '</select></div><div class="task-tools-action">' + action('New task', 'new-task', { glyph: 'plus', style: 'primary', id: subjectId }) +
+    '</div></div>';
+}
+
+export function taskList(data, filters, subjectId) {
+  const rawTasks = data.tasks.filter(task => !subjectId || task.subjectId === subjectId);
+  const search = filters.search.trim().toLowerCase();
+  const tasks = rawTasks.filter(task => (!filters.status || task.status === filters.status) &&
+    (!filters.priority || task.priority === filters.priority) &&
+    (!search || (task.title + '\n' + task.notes).toLowerCase().includes(search)));
+  if (!rawTasks.length) return empty('list-todo', 'No tasks yet', 'Create a task to start tracking your study work.');
+  if (!tasks.length) return empty('search', 'No matching tasks', 'Try different search terms or clear your filters.',
+    action('Clear filters', 'clear-filters'));
+  return '<div class="table-frame"><table class="task-table"><thead><tr><th scope="col">Task</th>' +
+    (subjectId ? '' : '<th scope="col">Subject</th>') +
+    '<th scope="col">Status</th><th scope="col">Priority</th><th scope="col">Deadline</th><th scope="col"><span class="sr-only">Actions</span></th>' +
+    '</tr></thead><tbody>' + tasks.map(task => {
+      const overdue = task.status !== 'Done' && task.deadline && task.deadline < dateKey();
+      return '<tr><td>' + taskTitle(task) + '</td>' +
+        (subjectId ? '' : '<td>' + subjectLabel(data.subjects.find(subject => subject.id === task.subjectId)) + '</td>') +
+        '<td>' + statusBadge(task.status) + '</td><td>' + priorityBadge(task.priority) + '</td><td class="date-cell' +
+        (overdue ? ' overdue' : '') + '">' + html(dueLabel(task.deadline)) + (overdue ? '<span class="sr-only"> overdue</span>' : '') +
+        '</td><td class="row-actions">' + iconAction('Edit task', 'edit-task', 'pencil', task.id) +
+        iconAction('Delete task', 'delete-task', 'trash-2', task.id) + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+}
+
+export function allTasks(data, filters) {
+  return pageHeading('All Tasks', 'Search and filter tasks across your subjects.', { art: '<span class="page-icon tone-lavender">' +
+    icon('list-todo') + '</span>' }) +
+    (data.subjects.length ? taskFilters(filters) + '<div id="task-list">' + taskList(data, filters) + '</div>' :
+      empty('book-open', 'Create a subject first', 'Each task belongs to a subject.',
+        action('New subject', 'new-subject', { glyph: 'plus', style: 'primary' })));
+}
+
+function materialList(items, data, subject, task) {
+  const entries = items.map(item => {
+    const isFile = item.type === 'file';
+    const attachedTask = item.taskId && !task && data.tasks.find(entry => entry.id === item.taskId);
+    const meta = isFile ? [item.originalName === item.title ? '' : item.originalName,
+      sizeLabel(item.size), new Date(item.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })]
+      : [new URL(item.url).hostname];
+    if (attachedTask) meta.push(attachedTask.title);
+    const href = isFile ? item.fileUrl : item.url;
+    return '<li class="material-row"><span class="material-icon tone-' + (isFile ? 'sage' : 'lavender') + '">' +
+      icon(isFile ? 'file-text' : 'link-2') + '</span><div class="material-copy"><a href="' + html(href) +
+      '" target="_blank" rel="noopener noreferrer">' + html(item.title) + '</a><p>' +
+      meta.filter(Boolean).map(html).join(' · ') + '</p></div>' +
+      (item.category ? '<span class="badge category-badge">' + html(item.category) + '</span>' : '') +
+      '<div class="material-actions"><a class="icon-button" href="' + html(href) +
+      '" target="_blank" rel="noopener noreferrer" title="Open material" aria-label="Open material">' + icon('external-link') + '</a>' +
+      (isFile ? '<a class="icon-button" href="' + html(href) + '?download=1" title="Download file" aria-label="Download file">' +
+        icon('download') + '</a>' : '') +
+      iconAction('Edit material', 'edit-resource', 'pencil', item.id) +
+      iconAction('Delete material', 'delete-resource', 'trash-2', item.id) + '</div></li>';
+  }).join('');
+  const add = action('Add material', task ? 'new-task-resource' : 'new-resource', {
+    glyph: 'plus', style: 'primary', id: task?.id || subject.id,
+  });
+  return '<section class="detail-section"><div class="section-heading"><h2>' + (task ? 'Attachments' : 'Study materials') +
+    '</h2>' + add + '</div>' + (entries ? '<ul class="material-list">' + entries + '</ul>' :
+      empty('paperclip', 'No materials yet', 'Add a web link or upload a file.')) + '</section>';
+}
+
+export function subjectPage(data, subject, tab, filters) {
+  const nav = ['Tasks', 'Notes', 'Materials'].map(label => {
+    const key = label.toLowerCase();
+    const glyph = { tasks: 'list-todo', notes: 'notebook-pen', materials: 'paperclip' }[key];
+    return '<a href="' + subjectUrl(subject.id, key) + '"' + (tab === key ? ' aria-current="page"' : '') +
+      '>' + icon(glyph) + html(label) + '</a>';
+  }).join('');
+  const controls = action('Edit subject', 'edit-subject', { glyph: 'pencil', id: subject.id });
+  const heading = pageHeading(subject.name, subject.description, { art: subjectMark(subject, 'large-mark'), controls });
+  const content = {
+    tasks: () => taskFilters(filters, subject.id) + '<div id="task-list">' + taskList(data, filters, subject.id) + '</div>',
+    notes: () => '<form class="notes-panel" id="notes-form" data-id="' + html(subject.id) +
+      '"><label for="subject-notes">Subject notes</label><textarea id="subject-notes" name="notes" rows="12" maxlength="100000" ' +
+      'placeholder="Write your notes here. Plain text and Markdown are welcome.">' + html(subject.notes) +
+      '</textarea><div class="flex items-center justify-end notes-actions"><button class="button primary" type="submit">' +
+      icon('check') + ' Save notes</button></div></form>',
+    materials: () => materialList(data.resources.filter(item => item.subjectId === subject.id), data, subject),
+  };
+  return heading + '<nav class="tabs" aria-label="Subject views">' + nav + '</nav>' + content[tab]();
+}
+
+export function taskPage(data, task) {
+  const subject = data.subjects.find(item => item.id === task.subjectId);
+  const controls = action('Edit task', 'edit-task', { glyph: 'pencil', id: task.id });
+  const detail = (label, value) => '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>';
+  return pageHeading(task.title, '', { art: subjectMark(subject, 'large-mark'), controls }) +
+    '<section class="task-summary"><dl class="task-facts">' + detail('Subject', subjectLabel(subject)) +
+    detail('Status', statusBadge(task.status)) + detail('Priority', priorityBadge(task.priority)) +
+    detail('Start date', html(formatDay(task.startDate))) + detail('Deadline', html(formatDay(task.deadline))) +
+    detail('Estimated time', task.estimatedMinutes === null ? '—' : task.estimatedMinutes + ' min') +
+    '</dl><div class="task-notes"><h2>Notes</h2><p>' + html(task.notes || 'No notes yet.') + '</p></div></section>' +
+    materialList(data.resources.filter(item => item.taskId === task.id), data, subject, task);
+}
+
+export const placeholders = {
+  roadmap: { title: 'Roadmap', glyph: 'route', description: 'Phase 2 will add study milestones and long-term planning.' },
+  focus: { title: 'Focus Studio', glyph: 'timer', description: 'Phase 3 will add timed sessions for focused study.' },
+  analytics: { title: 'Analytics & Heatmap', glyph: 'chart-no-axes-column', description: 'Phase 3 will add activity history and study progress trends.' },
+};
+
+export function placeholder(page) {
+  return pageHeading(page.title, '', { art: '<span class="page-icon tone-sage">' + icon(page.glyph) + '</span>' }) +
+    empty(page.glyph, 'Coming in a later phase', page.description);
+}
+
+export function settingsPage(settings) {
+  const dark = settings.theme === 'dark';
+  return pageHeading('Settings', 'Manage how your workspace looks and back up your data.', {
+    art: '<span class="page-icon tone-gray">' + icon('settings') + '</span>',
+  }) + '<section class="setting-section"><h2>Appearance</h2><div class="setting-panel"><div class="setting-row">' +
+    '<div><h3>Theme</h3><p>Use a light or dark color palette.</p></div>' +
+    '<div class="segmented" role="group" aria-label="Theme"><button type="button" data-action="set-theme" data-id="light" aria-pressed="' +
+    !dark + '">' + icon('sun') + ' Light</button><button type="button" data-action="set-theme" data-id="dark" aria-pressed="' +
+    dark + '">' + icon('moon') + ' Dark</button></div></div></div></section>' +
+    '<section class="setting-section"><h2>Backup and restore</h2><div class="setting-panel"><div class="setting-row">' +
+    '<div><h3>Export workspace</h3><p>Download a JSON backup with your subjects, tasks, materials, and settings.</p></div>' +
+    action('Export JSON', 'export', { glyph: 'download' }) + '</div><div class="setting-row">' +
+    '<div><h3>Restore workspace</h3><p>Choose a JSON backup to replace the current workspace.</p></div>' +
+    action('Import JSON', 'import', { glyph: 'upload' }) + '</div></div></section>';
+}

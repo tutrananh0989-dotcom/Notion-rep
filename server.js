@@ -1,0 +1,561 @@
+import express from 'express';
+import multer from 'multer';
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { copyFile, lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const dataDir = path.resolve(root, process.env.STUDY_DESK_DATA_DIR || 'data');
+const uploadDir = path.join(dataDir, 'uploads');
+const workspaceFile = path.join(dataDir, 'workspace.json');
+const maxFileSize = 25 * 1024 * 1024;
+const maxBackupFiles = 96 * 1024 * 1024;
+const version = 1;
+const statuses = ['Not Started', 'In Progress', 'Done'];
+const priorities = ['Low', 'Medium', 'High'];
+const colors = ['sage', 'lavender', 'peach', 'sky', 'rose', 'gray'];
+const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
+const storagePattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const defaultSettings = () => ({ theme: 'light', sidebarCollapsed: false });
+
+class RequestError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function invalid(message) {
+  throw new RequestError(400, message);
+}
+
+function object(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('Expected an object.');
+  return value;
+}
+
+function string(value, label, max, required = false) {
+  if (value == null && !required) return '';
+  if (typeof value !== 'string' || value.length > max) invalid(label + ' must be text up to ' + max + ' characters.');
+  if (required && !value.trim()) invalid(label + ' is required.');
+  return value;
+}
+
+function choice(value, options, label) {
+  if (!options.includes(value)) invalid('Invalid ' + label + '.');
+  return value;
+}
+
+function identifier(value, label) {
+  if (typeof value !== 'string' || !idPattern.test(value)) invalid('Invalid ' + label + '.');
+  return value;
+}
+
+function calendarDate(value, label) {
+  if (value == null || value === '') return '';
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) invalid('Invalid ' + label + '.');
+  const parsed = new Date(value);
+  if (Number.isNaN(+parsed) || parsed.toISOString().slice(0, 10) !== value) invalid('Invalid ' + label + '.');
+  return value;
+}
+
+function timestamp(value) {
+  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) invalid('Invalid creation date.');
+  return new Date(value).toISOString();
+}
+
+function subjectFields(data) {
+  return {
+    name: string(data.name, 'Name', 100, true).trim(),
+    icon: string(data.icon ?? 'book-open', 'Icon', 32).trim() || 'book-open',
+    color: choice(data.color ?? 'sage', colors, 'subject color'),
+    description: string(data.description, 'Description', 400).trim(),
+    notes: string(data.notes, 'Notes', 100000),
+  };
+}
+
+function taskFields(data, workspace) {
+  const subjectId = identifier(data.subjectId, 'subject');
+  if (!workspace.subjects.some(subject => subject.id === subjectId)) invalid('Choose an existing subject.');
+  const startDate = calendarDate(data.startDate, 'start date');
+  const deadline = calendarDate(data.deadline, 'deadline');
+  if (startDate && deadline && deadline < startDate) invalid('The deadline must be on or after the start date.');
+  const estimatedMinutes = data.estimatedMinutes === '' || data.estimatedMinutes == null ? null : data.estimatedMinutes;
+  if (estimatedMinutes !== null && (!Number.isSafeInteger(estimatedMinutes) || estimatedMinutes < 0)) {
+    invalid('Estimated minutes must be a non-negative whole number.');
+  }
+  return {
+    subjectId,
+    title: string(data.title, 'Title', 160, true).trim(),
+    status: choice(data.status ?? 'Not Started', statuses, 'task status'),
+    priority: choice(data.priority ?? 'Medium', priorities, 'task priority'),
+    startDate,
+    deadline,
+    estimatedMinutes,
+    notes: string(data.notes, 'Notes', 100000),
+  };
+}
+
+function linkUrl(value) {
+  const input = string(value, 'URL', 2048, true).trim();
+  let url;
+  try {
+    url = new URL(input);
+  } catch {
+    invalid('Enter a valid web URL.');
+  }
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
+    invalid('Enter an HTTP or HTTPS URL without sign-in information.');
+  }
+  if (url.href.length > 2048) invalid('The web URL is too long.');
+  return url.href;
+}
+
+function resourceFields(data, workspace, type) {
+  const taskId = data.taskId == null || data.taskId === '' ? null : identifier(data.taskId, 'task');
+  const task = taskId && workspace.tasks.find(item => item.id === taskId);
+  if (taskId && !task) invalid('Choose an existing task.');
+  const subjectId = identifier(data.subjectId ?? task?.subjectId, 'subject');
+  if (!workspace.subjects.some(subject => subject.id === subjectId)) invalid('Choose an existing subject.');
+  if (task && task.subjectId !== subjectId) invalid('The selected task belongs to a different subject.');
+  const fields = {
+    type,
+    subjectId,
+    taskId,
+    title: string(data.title, 'Title', 255, true).trim(),
+    category: string(data.category, 'Category', 60).trim(),
+  };
+  if (type === 'link') fields.url = linkUrl(data.url);
+  return fields;
+}
+
+function settingsFields(data) {
+  if (typeof data.sidebarCollapsed !== 'boolean') invalid('Sidebar collapsed must be true or false.');
+  return { theme: choice(data.theme, ['light', 'dark'], 'theme'), sidebarCollapsed: data.sidebarCollapsed };
+}
+
+function fileName(value) {
+  const name = path.win32.basename(string(value, 'File name', 512, true)).replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (!name || name === '.' || name === '..') invalid('Invalid file name.');
+  return name.slice(0, 255).toWellFormed();
+}
+
+function starterWorkspace() {
+  const now = new Date();
+  const date = offset => {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+    return [day.getFullYear(), day.getMonth() + 1, day.getDate()].map(part => String(part).padStart(2, '0')).join('-');
+  };
+  const createdAt = now.toISOString();
+  const subjects = [
+    ['Data Structures', 'code-xml', 'sage', 'Algorithms, problem solving, and core computer science concepts.'],
+    ['Design Theory', 'palette', 'lavender', 'Visual principles, typography, and the process behind good design.'],
+    ['Academic Writing', 'notebook-pen', 'peach', 'Research, outlining, and writing with clarity and purpose.'],
+  ].map(([name, icon, color, description]) => ({
+    id: randomUUID(), name, icon, color, description, notes: '', createdAt,
+  }));
+  const tasks = [
+    [0, 'Review binary search trees', 'In Progress', 'High', 1, 45],
+    [1, 'Create a typography moodboard', 'Not Started', 'Medium', 3, 60],
+    [2, 'Draft research paper outline', 'In Progress', 'High', 5, 50],
+    [0, 'Practice graph traversal problems', 'Not Started', 'Medium', 8, 70],
+    [0, 'Review arrays and linked lists', 'Done', 'Medium', -4, 45],
+    [0, 'Complete sorting exercises', 'Done', 'Low', -2, 30],
+    [1, 'Collect references for color study', 'Not Started', 'Low', 9, 25],
+    [1, 'Review basic composition', 'Done', 'Medium', -1, 30],
+    [2, 'Gather sources for literature review', 'Not Started', 'Medium', 11, 45],
+    [2, 'Read the assignment brief', 'Done', 'Low', -3, 20],
+  ].map(([subject, title, status, priority, offset, estimatedMinutes]) => ({
+    id: randomUUID(), subjectId: subjects[subject].id, title, status, priority,
+    startDate: '', deadline: date(offset), estimatedMinutes, notes: '', createdAt,
+  }));
+  return { version, subjects, tasks, resources: [], settings: defaultSettings() };
+}
+
+async function writeWorkspace(workspace) {
+  const temporaryFile = path.join(dataDir, '.' + randomUUID() + '.tmp');
+  try {
+    const handle = await open(temporaryFile, 'wx', 0o600);
+    try {
+      await handle.writeFile(JSON.stringify(workspace, null, 2) + '\n', 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    await rename(temporaryFile, workspaceFile);
+  } finally {
+    await removeFile(temporaryFile);
+  }
+}
+
+async function removeFile(file) {
+  try {
+    await rm(file, { force: true });
+  } catch (error) {
+    console.error('Could not remove local file:', file, error.message);
+  }
+}
+
+async function syncFile(file) {
+  const handle = await open(file, 'r+');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+await mkdir(uploadDir, { recursive: true });
+let workspace;
+try {
+  workspace = JSON.parse(await readFile(workspaceFile, 'utf8'));
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+  workspace = starterWorkspace();
+  await writeWorkspace(workspace);
+}
+
+// Serialize reads that use file bytes and writes that change their references.
+let pending = Promise.resolve();
+function queue(operation) {
+  const result = pending.then(operation);
+  pending = result.catch(() => {});
+  return result;
+}
+
+function update(operation) {
+  return queue(async () => {
+    const draft = structuredClone(workspace);
+    const addedFiles = [];
+    let result;
+    try {
+      result = await operation(draft, addedFiles);
+      await writeWorkspace(draft);
+    } catch (error) {
+      await Promise.all(addedFiles.map(removeFile));
+      throw error;
+    }
+    const keep = new Set(draft.resources.map(resource => resource.storageName));
+    const removed = workspace.resources.filter(resource =>
+      resource.type === 'file' && !keep.has(resource.storageName));
+    workspace = draft;
+    await Promise.all(removed.map(resource => removeFile(uploadPath(resource.storageName))));
+    return result;
+  });
+}
+
+function uploadPath(storageName) {
+  if (typeof storageName !== 'string' || !storagePattern.test(storageName)) invalid('Invalid stored file reference.');
+  return path.join(uploadDir, storageName);
+}
+
+function find(collection, id) {
+  const item = collection.find(entry => entry.id === id);
+  if (!item) throw new RequestError(404, 'This item could not be found.');
+  return item;
+}
+
+function newRecord(fields) {
+  return { id: randomUUID(), ...fields, createdAt: new Date().toISOString() };
+}
+
+function publicResource(resource) {
+  const { storageName, ...fields } = resource;
+  if (resource.type === 'file') fields.fileUrl = '/api/resources/' + resource.id + '/file';
+  return fields;
+}
+
+function publicWorkspace(data) {
+  return { ...data, resources: data.resources.map(publicResource) };
+}
+
+async function regularFile(file) {
+  try {
+    const details = await lstat(file);
+    if (details.isFile()) return details;
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  throw new RequestError(404, 'The uploaded file is missing.');
+}
+
+const app = express();
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Referrer-Policy', 'no-referrer');
+  res.set('X-Frame-Options', 'DENY');
+  if (!/^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.get('host') ?? '')) {
+    return next(new RequestError(403, 'Open Study Desk using its local address.'));
+  }
+  if (req.path.startsWith('/api/')) {
+    res.set('Cache-Control', 'no-store');
+    const origin = req.get('origin');
+    if (req.get('sec-fetch-site') === 'cross-site' || (origin && origin !== 'http://' + req.get('host'))) {
+      return next(new RequestError(403, 'Open Study Desk directly to access workspace data.'));
+    }
+  }
+  next();
+});
+
+const jsonBackup = express.json({ limit: '144mb' });
+app.post('/api/import', jsonBackup, async (req, res) => {
+  const restored = await update((draft, addedFiles) => restoreWorkspace(object(req.body), draft, addedFiles));
+  res.json(publicWorkspace(restored));
+});
+app.use('/api', express.json({ limit: '512kb' }));
+app.get('/api/workspace', (_req, res) => res.json(publicWorkspace(workspace)));
+
+for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]]) {
+  const base = '/api/' + name;
+  app.get(base, (req, res) => {
+    const { subjectId } = req.query;
+    const records = workspace[name];
+    res.json(name === 'tasks' && subjectId ? records.filter(item => item.subjectId === subjectId) : records);
+  });
+  app.get(base + '/:id', (req, res) => res.json(find(workspace[name], req.params.id)));
+  app.post(base, async (req, res) => {
+    const item = await update(draft => {
+      const record = newRecord(fields(object(req.body), draft));
+      draft[name].push(record);
+      return record;
+    });
+    res.status(201).json(item);
+  });
+  const edit = async (req, res) => {
+    const item = await update(draft => {
+      const record = find(draft[name], req.params.id);
+      Object.assign(record, fields({ ...(req.method === 'PATCH' ? record : {}), ...object(req.body) }, draft));
+      if (name === 'tasks') {
+        for (const resource of draft.resources.filter(item => item.taskId === record.id)) {
+          resource.subjectId = record.subjectId;
+        }
+      }
+      return record;
+    });
+    res.json(item);
+  };
+  app.route(base + '/:id').patch(edit).put(edit).delete(async (req, res) => {
+    await update(draft => {
+      const { id } = find(draft[name], req.params.id);
+      draft[name] = draft[name].filter(item => item.id !== id);
+      if (name === 'subjects') {
+        draft.tasks = draft.tasks.filter(item => item.subjectId !== id);
+        draft.resources = draft.resources.filter(item => item.subjectId !== id);
+      } else {
+        draft.resources = draft.resources.filter(item => item.taskId !== id);
+      }
+    });
+    res.sendStatus(204);
+  });
+}
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: uploadDir,
+    filename: (_req, _file, callback) => callback(null, randomUUID()),
+  }),
+  limits: { fileSize: maxFileSize, files: 1, fields: 6, fieldSize: 2048 },
+  defParamCharset: 'utf8',
+});
+
+app.get('/api/resources', (req, res) => {
+  const { subjectId, taskId } = req.query;
+  res.json(workspace.resources
+    .filter(item => (!subjectId || item.subjectId === subjectId) && (!taskId || item.taskId === taskId))
+    .map(publicResource));
+});
+app.get('/api/resources/:id', (req, res) => res.json(publicResource(find(workspace.resources, req.params.id))));
+app.post('/api/resources', upload.single('file'), async (req, res) => {
+  const file = req.file;
+  const item = await update(async (draft, addedFiles) => {
+    if (file) addedFiles.push(file.path);
+    const data = object(req.body);
+    const type = file ? 'file' : 'link';
+    if (data.type && data.type !== type) invalid(file ? 'Choose File for an upload.' : 'Choose a file to upload.');
+    const originalName = file && fileName(file.originalname);
+    const fields = resourceFields({ ...data, title: data.title || originalName }, draft, type);
+    if (file) await syncFile(file.path);
+    const resource = newRecord(file ? { ...fields, originalName, storageName: file.filename, size: file.size } : fields);
+    draft.resources.push(resource);
+    return resource;
+  });
+  res.status(201).json(publicResource(item));
+});
+const editResource = async (req, res) => {
+  const item = await update(draft => {
+    const record = find(draft.resources, req.params.id);
+    const body = object(req.body);
+    if (body.type && body.type !== record.type) invalid('Resource type is fixed. Add a new material to use a different type.');
+    const data = { ...(req.method === 'PATCH' ? record : {}), ...body };
+    if (Object.hasOwn(body, 'taskId') && body.taskId && !Object.hasOwn(body, 'subjectId')) delete data.subjectId;
+    Object.assign(record, resourceFields(data, draft, record.type));
+    return record;
+  });
+  res.json(publicResource(item));
+};
+app.route('/api/resources/:id').patch(editResource).put(editResource).delete(async (req, res) => {
+  await update(draft => {
+    const record = find(draft.resources, req.params.id);
+    draft.resources = draft.resources.filter(item => item.id !== record.id);
+  });
+  res.sendStatus(204);
+});
+
+async function previewType(file, name) {
+  const handle = await open(file, 'r');
+  const bytes = Buffer.alloc(12);
+  try {
+    await handle.read(bytes);
+  } finally {
+    await handle.close();
+  }
+  const extension = path.extname(name).toLowerCase();
+  if (extension === '.pdf' && bytes.subarray(0, 5).toString() === '%PDF-') return 'application/pdf';
+  if (extension === '.png' && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return 'image/png';
+  if (['.jpg', '.jpeg'].includes(extension) && bytes.subarray(0, 3).toString('hex') === 'ffd8ff') return 'image/jpeg';
+  if (extension === '.gif' && /^GIF8[79]a/.test(bytes.toString('ascii'))) return 'image/gif';
+  if (extension === '.webp' && /^RIFF....WEBP/s.test(bytes.toString('latin1'))) return 'image/webp';
+  return null;
+}
+
+app.get('/api/resources/:id/file', async (req, res, next) => {
+  const resource = find(workspace.resources, req.params.id);
+  if (resource.type !== 'file') throw new RequestError(404, 'This material has no uploaded file.');
+  const file = uploadPath(resource.storageName);
+  await regularFile(file);
+  const inlineType = req.query.download === '1' ? null : await previewType(file, resource.originalName);
+  res.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+  res.attachment(resource.originalName);
+  if (inlineType) res.set('Content-Disposition', res.get('Content-Disposition').replace(/^attachment/, 'inline'));
+  res.setHeader('Content-Type', inlineType || 'application/octet-stream');
+  res.sendFile(resource.storageName, { root: uploadDir, cacheControl: false }, error => {
+    if (!error || error.code === 'ECONNABORTED') return;
+    if (!res.headersSent) {
+      res.removeHeader('Content-Disposition');
+      res.removeHeader('Content-Type');
+    }
+    next(error);
+  });
+});
+
+app.get('/api/settings', (_req, res) => res.json(workspace.settings));
+const editSettings = async (req, res) => {
+  const settings = await update(draft => {
+    const previous = req.method === 'PATCH' ? draft.settings : defaultSettings();
+    draft.settings = settingsFields({ ...previous, ...object(req.body) });
+    return draft.settings;
+  });
+  res.json(settings);
+};
+app.route('/api/settings').post(editSettings).patch(editSettings).put(editSettings).delete(async (_req, res) => {
+  await update(draft => { draft.settings = defaultSettings(); });
+  res.sendStatus(204);
+});
+
+app.get('/api/export', async (_req, res) => {
+  const backup = await queue(async () => {
+    let total = 0;
+    const resources = [];
+    for (const item of workspace.resources) {
+      if (item.type === 'link') {
+        resources.push(item);
+        continue;
+      }
+      const file = uploadPath(item.storageName);
+      total += (await regularFile(file)).size;
+      if (total > maxBackupFiles) {
+        throw new RequestError(413, 'This workspace exceeds the 96 MB upload limit for JSON backups. Copy the data folder to create a backup.');
+      }
+      const { storageName, ...metadata } = item;
+      resources.push({ ...metadata, fileData: (await readFile(file)).toString('base64') });
+    }
+    return { ...workspace, resources };
+  });
+  res.attachment('study-desk-backup.json').json(backup);
+});
+
+function importRecords(input, label, fields) {
+  if (!Array.isArray(input)) invalid(label + ' must be a list.');
+  const ids = new Set();
+  return input.map(value => {
+    const item = object(value);
+    const id = identifier(item.id, label + ' ID');
+    if (ids.has(id)) invalid('Duplicate ID in ' + label.toLowerCase() + '.');
+    ids.add(id);
+    return { id, ...fields(item), createdAt: timestamp(item.createdAt) };
+  });
+}
+
+async function restoreWorkspace(input, draft, addedFiles) {
+  if (input.version !== version) invalid('This backup version is unsupported.');
+  const restored = {
+    version,
+    subjects: importRecords(input.subjects, 'Subjects', subjectFields),
+    settings: settingsFields({ ...defaultSettings(), ...object(input.settings) }),
+  };
+  restored.tasks = importRecords(input.tasks, 'Tasks', item => taskFields(item, restored));
+  const fileSources = new Map();
+  restored.resources = importRecords(input.resources, 'Resources', item => {
+    const type = choice(item.type, ['link', 'file'], 'resource type');
+    const fields = resourceFields(item, restored, type);
+    if (type === 'link') return fields;
+    fileSources.set(item.id, item);
+    return { ...fields, originalName: fileName(item.originalName), storageName: randomUUID() };
+  });
+  let total = 0;
+  for (const record of restored.resources.filter(item => item.type === 'file')) {
+    const source = fileSources.get(record.id);
+    const destination = uploadPath(record.storageName);
+    let bytes;
+    let original;
+    if (typeof source.fileData === 'string') {
+      bytes = Buffer.from(source.fileData, 'base64');
+      if (bytes.length > maxFileSize || bytes.toString('base64') !== source.fileData) {
+        invalid('Invalid attachment data for ' + record.title + '.');
+      }
+      record.size = bytes.length;
+    } else {
+      // A copy of workspace.json can also be imported when its uploads exist locally.
+      original = uploadPath(source.storageName);
+      record.size = (await regularFile(original)).size;
+      if (record.size > maxFileSize) invalid('Attachment exceeds 25 MB.');
+    }
+    total += record.size;
+    if (total > maxBackupFiles) throw new RequestError(413, 'JSON backups support up to 96 MB of uploaded files.');
+    addedFiles.push(destination);
+    if (bytes) {
+      await writeFile(destination, bytes, { flag: 'wx', mode: 0o600, flush: true });
+    } else {
+      await copyFile(original, destination, constants.COPYFILE_EXCL);
+      await syncFile(destination);
+    }
+  }
+  Object.assign(draft, restored);
+  return draft;
+}
+
+app.use('/api', (_req, _res, next) => next(new RequestError(404, 'API endpoint not found.')));
+app.use(express.static(path.join(root, 'public')));
+app.use((error, _req, res, next) => {
+  if (res.headersSent) return next(error);
+  if (error instanceof multer.MulterError) {
+    const tooLarge = error.code === 'LIMIT_FILE_SIZE';
+    return res.status(tooLarge ? 413 : 400).json({ error: tooLarge ? 'Files must be 25 MB or smaller.' : 'The upload form is invalid.' });
+  }
+  const status = error.status ?? (error.code === 'ENOENT' ? 404 : 500);
+  if (status >= 500) console.error(error);
+  const message = {
+    'entity.parse.failed': 'The request contains invalid JSON.',
+    'entity.too.large': 'The request is too large.',
+    ENOENT: 'The requested file is missing.',
+  }[error.type ?? error.code] ?? (status >= 500 ? 'Study Desk could not complete this request.' : error.message);
+  res.status(status).json({ error: message });
+});
+
+const port = Number(process.env.PORT ?? 3000);
+const server = app.listen(port, '127.0.0.1', () => {
+  console.log('Study Desk is ready at http://127.0.0.1:' + server.address().port);
+});

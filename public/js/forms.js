@@ -1,0 +1,142 @@
+import { colors, html, icon, option, priorities, refreshIcons, statuses, subjectIcons } from './ui.js';
+
+const dialog = document.querySelector('#editor');
+let submitHandler;
+let returnFocus;
+let submitting = false;
+
+function field(name, label, control, style = '') {
+  return '<div class="field ' + style + '"><label for="editor-' + name + '">' + label + '</label>' + control + '</div>';
+}
+
+function input(name, value, attributes = '') {
+  return '<input id="editor-' + name + '" name="' + name + '" value="' + html(value) + '" ' + attributes + '>';
+}
+
+function textarea(name, value, attributes = '') {
+  return '<textarea id="editor-' + name + '" name="' + name + '" ' + attributes + '>' + html(value) + '</textarea>';
+}
+
+function select(name, items, current) {
+  return '<select id="editor-' + name + '" name="' + name + '">' + items.map(item => option(item, item, current)).join('') + '</select>';
+}
+
+export function subjectForm(subject = {}) {
+  const palette = Object.entries(colors).map(([color, label]) =>
+    '<label class="color-choice"><input type="radio" name="color" value="' + color + '"' +
+    ((subject.color || 'sage') === color ? ' checked' : '') + ' aria-label="' + label +
+    '"><span class="color-swatch tone-' + color + '" title="' + label + '"></span></label>').join('');
+  return field('name', 'Name', input('name', subject.name, 'maxlength="100" required autofocus placeholder="e.g. Environmental Science"')) +
+    field('icon', 'Icon or emoji', input('icon', subject.icon ?? 'book-open', 'list="subject-icons" maxlength="32"')) +
+    '<datalist id="subject-icons">' + Object.entries(subjectIcons).map(([code, label]) => option(code, label)).join('') + '</datalist>' +
+    '<fieldset class="color-field"><legend>Color tag</legend><div class="color-options">' + palette + '</div></fieldset>' +
+    field('description', 'Description', textarea('description', subject.description, 'maxlength="400" rows="2" placeholder="What are you studying?"'), 'full-field') +
+    field('notes', 'Notes', textarea('notes', subject.notes, 'maxlength="100000" rows="3" placeholder="Plain text or Markdown"'), 'full-field');
+}
+
+export function taskForm(subjects, task = {}) {
+  const subjectOptions = subjects.map(item => option(item.id, item.name, task.subjectId)).join('');
+  return field('title', 'Title', input('title', task.title, 'maxlength="160" required autofocus placeholder="e.g. Review chapter 2"'), 'full-field') +
+    field('subjectId', 'Subject', '<select id="editor-subjectId" name="subjectId" required>' + subjectOptions + '</select>', 'full-field') +
+    field('status', 'Status', select('status', statuses, task.status || 'Not Started')) +
+    field('priority', 'Priority', select('priority', priorities, task.priority || 'Medium')) +
+    field('startDate', 'Start date', input('startDate', task.startDate, 'type="date"')) +
+    field('deadline', 'Deadline', input('deadline', task.deadline, 'type="date"')) +
+    field('estimatedMinutes', 'Estimated minutes', input('estimatedMinutes', task.estimatedMinutes, 'type="number" min="0" max="9007199254740991" step="1" placeholder="e.g. 45"'), 'full-field') +
+    field('notes', 'Notes', textarea('notes', task.notes, 'maxlength="100000" rows="3" placeholder="Add details or a checklist"'), 'full-field');
+}
+
+export function materialForm(subject, tasks, resource = {}, editing = false) {
+  const attachment = option('', 'Subject only', resource.taskId ?? '') +
+    tasks.map(task => option(task.id, task.title, resource.taskId)).join('');
+  const typeControl = editing ? '' : field('type', 'Material type',
+    '<select id="editor-type" name="type" data-material-type>' + option('link', 'Web link', 'link') +
+    option('file', 'Local file') + '</select>', 'full-field');
+  const attachmentControls = '<input type="hidden" name="subjectId" value="' + html(subject.id) + '">' +
+    field('taskId', 'Attach to', '<select id="editor-taskId" name="taskId">' + attachment + '</select>', 'full-field');
+  const url = field('url', 'Web URL',
+    input('url', resource.url, 'type="url" maxlength="2048" required placeholder="https://example.com"'), 'full-field');
+  return typeControl +
+    field('title', 'Title', input('title', resource.title, 'maxlength="255" required placeholder="e.g. Lecture slides"'), 'full-field') +
+    (editing ? (resource.type === 'link' ? url : '') :
+      '<div data-link-fields class="full-field">' + url + '</div><div data-file-fields class="full-field" hidden>' +
+      field('file', 'Upload a file', '<input id="editor-file" type="file" name="file" disabled><small>Up to 25 MB per file.</small>') + '</div>') +
+    field('category', 'Category', input('category', resource.category, 'maxlength="60" placeholder="e.g. Lecture, reading, reference"'), 'full-field') +
+    attachmentControls;
+}
+
+export function importForm() {
+  return '<p class="dialog-note full-field">Restoring a backup replaces the current subjects, tasks, materials, and settings.</p>' +
+    field('backup', 'Backup file', '<input id="editor-backup" type="file" name="backup" accept=".json,application/json" required autofocus>', 'full-field');
+}
+
+export function openEditor({ title, content, submit = 'Save changes', danger = false, deleteAction, onSubmit }) {
+  if (dialog.open) return;
+  returnFocus = document.activeElement;
+  submitHandler = onSubmit;
+  dialog.innerHTML = '<form class="editor-form"><header class="dialog-header"><h2 id="dialog-heading">' + html(title) +
+    '</h2><button type="button" class="icon-button" data-close-editor aria-label="Close dialog" title="Close dialog">' +
+    icon('x') + '</button></header><div class="dialog-body">' + content +
+    '<p class="form-error full-field" role="alert" hidden></p></div><footer class="dialog-footer">' +
+    (deleteAction ? '<button type="button" class="button danger-text dialog-delete" data-delete-editor>' + icon('trash-2') +
+      ' Delete</button>' : '') + '<button type="button" class="button" data-close-editor' +
+    (danger ? ' autofocus' : '') + '>Cancel</button><button class="button ' +
+    (danger ? 'danger' : 'primary') + '" type="submit">' + html(submit) + '</button></footer></form>';
+  dialog.querySelector('[data-delete-editor]')?.addEventListener('click', () => {
+    closeEditor();
+    deleteAction();
+  });
+  refreshIcons();
+  dialog.showModal();
+}
+
+function closeEditor() {
+  dialog.close();
+  if (returnFocus?.isConnected) returnFocus.focus();
+}
+
+dialog.addEventListener('click', event => {
+  if (event.target.closest('[data-close-editor]') && !submitting) closeEditor();
+});
+
+dialog.addEventListener('cancel', event => {
+  if (submitting) event.preventDefault();
+});
+
+dialog.addEventListener('change', event => {
+  if (!event.target.matches('[data-material-type]')) return;
+  const isFile = event.target.value === 'file';
+  const fileFields = dialog.querySelector('[data-file-fields]');
+  const linkFields = dialog.querySelector('[data-link-fields]');
+  const file = dialog.querySelector('[name="file"]');
+  const url = dialog.querySelector('[name="url"]');
+  const title = dialog.querySelector('[name="title"]');
+  fileFields.hidden = !isFile;
+  file.required = isFile;
+  file.disabled = !isFile;
+  linkFields.hidden = isFile;
+  url.disabled = isFile;
+  title.required = !isFile;
+  title.placeholder = isFile ? 'Optional, defaults to the file name' : 'e.g. Lecture slides';
+});
+
+dialog.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (submitting) return;
+  submitting = true;
+  const errorOutput = dialog.querySelector('.form-error');
+  errorOutput.hidden = true;
+  const formData = new FormData(event.target);
+  const buttons = [...event.target.querySelectorAll('button')];
+  buttons.forEach(button => { button.disabled = true; });
+  try {
+    await submitHandler(formData);
+    closeEditor();
+  } catch (error) {
+    errorOutput.textContent = error.message;
+    errorOutput.hidden = false;
+  } finally {
+    buttons.forEach(button => { button.disabled = false; });
+    submitting = false;
+  }
+});

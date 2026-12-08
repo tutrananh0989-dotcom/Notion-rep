@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f8f7f3">
+    <title>Study Desk</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4" async></script>
+    <script src="https://unpkg.com/lucide@0.546.0/dist/umd/lucide.min.js" async></script>
+    <script type="module" src="/js/app.js"></script>
+  </head>
+  <body>
+    <a href="#main-content" class="skip-link">Skip to content</a>
+    <div class="app-shell">
+      <button type="button" class="sidebar-scrim" data-action="sidebar" aria-label="Close navigation" tabindex="-1"></button>
+      <aside class="sidebar" id="sidebar" aria-label="Workspace sidebar">
+        <a href="#/" class="brand" aria-label="Study Desk dashboard">
+          <span class="brand-icon"><i data-lucide="book-open" aria-hidden="true"></i></span>
+          <span class="brand-copy"><strong>Study Desk</strong><small>Personal workspace</small></span>
+        </a>
+        <nav aria-label="Workspace">
+          <div class="nav-heading">Workspace</div>
+          <a href="#/" class="nav-link" data-nav="dashboard" title="Dashboard"><i data-lucide="layout-dashboard" aria-hidden="true"></i><span>Dashboard</span></a>
+          <a href="#/tasks" class="nav-link" data-nav="tasks" title="All Tasks"><i data-lucide="list-todo" aria-hidden="true"></i><span>All Tasks</span></a>
+          <a href="#/roadmap" class="nav-link" data-nav="roadmap" title="Roadmap"><i data-lucide="route" aria-hidden="true"></i><span>Roadmap</span></a>
+          <a href="#/focus" class="nav-link" data-nav="focus" title="Focus Studio"><i data-lucide="timer" aria-hidden="true"></i><span>Focus Studio</span></a>
+          <a href="#/analytics" class="nav-link" data-nav="analytics" title="Analytics &amp; Heatmap"><i data-lucide="chart-no-axes-column" aria-hidden="true"></i><span>Analytics &amp; Heatmap</span></a>
+        </nav>
+        <nav id="subject-nav" aria-label="Subjects"></nav>
+        <div class="sidebar-footer">
+          <a href="#/settings" class="nav-link" data-nav="settings" title="Settings"><i data-lucide="settings" aria-hidden="true"></i><span>Settings</span></a>
+          <button type="button" id="theme-toggle" class="nav-link" data-action="theme" title="Toggle dark mode" aria-label="Toggle dark mode" aria-pressed="false"></button>
+          <p class="local-status"><span class="status-dot"></span><span>Stored on this device</span></p>
+        </div>
+      </aside>
+      <div class="workspace">
+        <header class="topbar">
+          <div class="topbar-start">
+            <button type="button" class="icon-button sidebar-toggle" data-action="sidebar" aria-label="Toggle navigation" aria-controls="sidebar" aria-expanded="true" title="Toggle navigation"><i data-lucide="panel-left" aria-hidden="true"></i></button>
+            <span class="topbar-divider" aria-hidden="true"></span>
+            <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"></nav>
+          </div>
+          <div id="topbar-actions" class="flex items-center"></div>
+        </header>
+        <main id="main-content" class="main-content" tabindex="-1">
+          <p class="loading">Loading your workspace…</p>
+        </main>
+      </div>
+    </div>
+    <dialog id="editor" aria-labelledby="dialog-heading"></dialog>
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  </body>
+</html>
