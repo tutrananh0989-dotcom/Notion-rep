@@ -164,6 +164,18 @@ export function manualSessionForm(data, date = studyDate()) {
     studyTasks(data.tasks, '', '') + '</select>', 'full-field');
 }
 
+export function reviewItemForm(subjects, defaultSubjectId = '') {
+  const subjectOptions = subjects.map(item => option(item.id, item.name, defaultSubjectId)).join('');
+  return field('review-title', 'Topic to review', input('title', '', 'maxlength="200" required autofocus placeholder="e.g. Red-black tree insertion invariants"'), 'full-field') +
+    field('review-subject', 'Subject', '<select id="editor-review-subject" name="subjectId" required>' + subjectOptions + '</select>', 'full-field') +
+    field('review-date', 'First review date', input('nextReviewDate', studyDate(), 'type="date" required'), 'full-field');
+}
+
+export function studyGoalsForm(goals = { dailyMinutes: 120, weeklyMinutes: 720 }) {
+  return field('goal-daily', 'Daily study goal (minutes)', input('dailyMinutes', goals.dailyMinutes ?? 120, 'type="number" min="1" max="1440" step="5" required autofocus'), 'full-field') +
+    field('goal-weekly', 'Weekly study goal (minutes)', input('weeklyMinutes', goals.weeklyMinutes ?? 720, 'type="number" min="1" max="10080" step="15" required'), 'full-field');
+}
+
 export function openEditor({ title, content, submit = 'Save changes', danger = false, deleteAction, onSubmit, focusAfterClose }) {
   if (dialog.open) return;
   returnFocus = document.activeElement;

@@ -7,6 +7,7 @@ import { captureBar, createInbox, inboxPage } from './inbox.js';
 import { normalizeTag, readingStatuses } from './knowledge.js';
 import { tagCounts, tagEditor } from './knowledge-ui.js';
 import { createPreview } from './preview.js';
+import { createReviewActions, dueReviewCount, reviewPage } from './review.js';
 import { roadmapDrawer, roadmapDrawerMeta, roadmapPage, roadmapTasks } from './roadmap.js';
 import { subtaskManager, todayActionCount, todayPage } from './today.js';
 import { action, dateKey, empty, hideToast, html, icon, iconAction, notify, refreshIcons, subjectMark, subjectUrl } from './ui.js';
@@ -40,6 +41,7 @@ const focus = createFocusStudio({ main, getData: () => data, mutate, notify });
 const analytics = createAnalytics({ main, getData: () => data, mutate, render, notify });
 const preview = createPreview({ main, getData: () => data, mutate });
 const inboxActions = createInbox({ getData: () => data, mutate, openSubjectForm: editSubject, flushNotes: preview.flush });
+const reviewActions = createReviewActions({ getData: () => data, mutate, notify, openSubjectForm: editSubject });
 const workspaceChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('study-desk.workspace') : null;
 workspaceChanges?.addEventListener('message', () => load());
 
@@ -53,7 +55,7 @@ function route() {
     catch { return { section, tag: '' }; }
   }
   if (section === 'tasks' && id) return { section: 'task', id };
-  if (['today', 'tasks', 'roadmap', 'focus', 'analytics', 'settings', 'inbox'].includes(section)) return { section };
+  if (['today', 'tasks', 'roadmap', 'focus', 'review', 'analytics', 'settings', 'inbox'].includes(section)) return { section };
   return { section: 'dashboard' };
 }
 
@@ -99,6 +101,13 @@ function renderChrome(current, crumbs = []) {
     todayBadge.textContent = todayTotal || '';
     todayBadge.hidden = !todayTotal;
     document.querySelector('[data-nav="today"]')?.setAttribute('aria-label', 'Today, ' + todayTotal + ' actionable tasks');
+  }
+  const reviewBadge = document.querySelector('#review-count');
+  if (reviewBadge) {
+    const dueTotal = dueReviewCount(data);
+    reviewBadge.textContent = dueTotal || '';
+    reviewBadge.hidden = !dueTotal;
+    document.querySelector('[data-nav="review"]')?.setAttribute('aria-label', 'Review Queue, ' + dueTotal + ' due today');
   }
   syncTagOptions(document.activeElement);
   const selectedSubject = current.section === 'task' ?
@@ -162,6 +171,10 @@ function render() {
       break;
     case 'focus':
       crumbs = [['Focus Studio']];
+      break;
+    case 'review':
+      crumbs = [['Review Queue']];
+      content = reviewPage(data);
       break;
     case 'analytics':
       crumbs = [['Analytics & Heatmap']];
@@ -407,6 +420,7 @@ setupCommands({
       glyph: 'timer', href: '#/focus', quick: true, subjectId: subject?.id, taskId: task?.id };
   },
   choose(command) {
+    void analytics.flush();
     if (document.querySelector('#editor[open] [type="submit"]:disabled')) return notify('Wait for the current save to finish.');
     if (document.querySelector('dialog[open] form[data-dirty], main form[data-dirty]') &&
       !window.confirm('Leave this form and discard unsaved changes?')) return;
@@ -568,6 +582,7 @@ const actions = {
   ...focus.actions,
   ...analytics.actions,
   ...inboxActions,
+  ...reviewActions,
   reload: load,
   sidebar: () => {
     if (mobile.matches) {
@@ -709,6 +724,7 @@ const actions = {
 };
 
 window.addEventListener('hashchange', () => {
+  void analytics.flush();
   sidebarOpen = false;
   roadmap.adding = false;
   uiState.editingCapacity = false;
@@ -986,6 +1002,27 @@ document.addEventListener('submit', async event => {
       }), 'Subtask saved.', () => {
         uiState.editingSubtaskId = '';
         drawerSubtaskMarkup = undefined;
+      });
+    } catch (error) {
+      notify(error.message, true);
+    } finally {
+      delete form.dataset.saving;
+    }
+    return;
+  }
+  if (event.target.matches('[data-goals-form]')) {
+    event.preventDefault();
+    const form = event.target;
+    const dailyMinutes = Number(form.elements.dailyMinutes.value);
+    const weeklyMinutes = Number(form.elements.weeklyMinutes.value);
+    if (form.dataset.saving) return;
+    form.dataset.saving = 'true';
+    try {
+      await mutate(() => request('/settings/goals', {
+        method: 'PATCH',
+        body: { dailyMinutes, weeklyMinutes },
+      }), 'Study goals saved.', () => {
+        analytics.closeGoalsEditor();
       });
     } catch (error) {
       notify(error.message, true);

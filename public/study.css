@@ -275,11 +275,205 @@
 [data-theme="dark"] .session-rating.rating-mid { color: #edd299; background: #4a3e28; }
 [data-theme="dark"] .session-rating.rating-low { color: #f3aea7; background: #4b302b; }
 
+.analytics-tabs { margin-bottom: 18px; }
+.analytics-tabs .tab-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 4px;
+  margin-bottom: -1px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 660;
+  border-bottom: 2px solid transparent;
+}
+.analytics-tabs .tab-button[aria-current="page"] { border-bottom-color: var(--accent); color: var(--accent); }
+.analytics-tabs .tab-button:hover { color: var(--accent); }
+.analytics-tabs .tab-button .lucide { width: 15px; height: 15px; }
+
+/* Study Goal Rings */
+.study-goals-panel { margin-bottom: 15px; }
+.study-goals-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.goal-ring-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--canvas);
+}
+.goal-ring-card.is-reached { border-color: color-mix(in srgb, var(--accent) 28%, var(--border)); }
+.goal-ring-visual { position: relative; display: grid; place-items: center; width: 92px; height: 92px; flex: 0 0 92px; }
+.goal-ring-visual.is-compact { width: 64px; height: 64px; flex-basis: 64px; }
+.goal-ring-svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.goal-ring-track { fill: none; stroke: var(--tone-bg, var(--border)); stroke-width: 9; }
+.goal-ring-progress { fill: none; stroke: var(--tone-bar, var(--focus)); stroke-width: 9; stroke-linecap: round; transition: stroke-dashoffset .35s ease; }
+.goal-ring-pct { position: absolute; font-size: 17px; font-weight: 740; letter-spacing: -.03em; color: var(--text); font-variant-numeric: tabular-nums; }
+.goal-ring-visual.is-compact .goal-ring-pct { font-size: 13px; }
+.goal-ring-copy { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.goal-ring-copy h3 { font-size: 14px; font-weight: 710; letter-spacing: -.02em; }
+.goal-ring-numbers { font-size: 18px; font-weight: 730; letter-spacing: -.03em; line-height: 1.2; }
+.goal-ring-numbers span { color: var(--muted); font-size: 13px; font-weight: 560; }
+.goal-reached-badge { width: max-content; background: #e9f0e3; color: #4a6943; }
+[data-theme="dark"] .goal-reached-badge { background: #354333; color: #bdd3b4; }
+.goal-reached-badge .lucide { width: 12px; height: 12px; }
+.goal-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--canvas);
+}
+.goal-inline-form .field { flex: 1 1 160px; }
+.goal-inline-form .field input {
+  width: 100%;
+  min-height: 35px;
+  padding: 6px 10px;
+  border: 1px solid var(--strong-border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+}
+.goal-inline-actions { display: flex; gap: 7px; }
+
+.dashboard-goals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; margin-top: 15px; }
+.dashboard-goal-card { display: flex; align-items: center; gap: 13px; padding: 13px 15px; }
+.goal-ring-title { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.goal-ring-title strong { font-size: 13px; font-weight: 700; }
+.dashboard-goal-card .goal-ring-numbers { font-size: 16px; }
+.goal-mini-link { margin-top: 2px; font-size: 11px; }
+
+/* Auto-Generated Weekly Review */
+.weekly-switcher {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 15px;
+}
+.weekly-switcher-center { text-align: center; display: grid; justify-items: center; gap: 2px; }
+.weekly-switcher-title { display: inline-flex; align-items: center; gap: 8px; }
+.weekly-switcher-title strong { font-size: 16px; font-weight: 720; letter-spacing: -.025em; }
+.weekly-jump-today { font-size: 11px; margin-top: 2px; }
+
+.weekly-metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 15px; }
+.weekly-metric-card { display: flex; flex-direction: column; gap: 8px; padding: 14px; }
+.weekly-metric-head { display: flex; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; font-weight: 630; }
+.weekly-metric-head .metric-icon { width: 30px; height: 30px; border-radius: 8px; }
+.weekly-metric-head .metric-icon .lucide { width: 15px; height: 15px; }
+.weekly-metric-value { font-size: clamp(20px, 2.2vw, 26px); font-weight: 740; letter-spacing: -.04em; line-height: 1.1; }
+.weekly-metric-foot { margin-top: auto; }
+.weekly-top-subject { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.weekly-top-subject strong { font-weight: 700; overflow-wrap: anywhere; }
+.weekly-delta-up { background: #e9f0e3; color: #4a6943; }
+.weekly-delta-down { background: #f9e9e3; color: #9b4f45; }
+[data-theme="dark"] .weekly-delta-up { background: #354333; color: #bdd3b4; }
+[data-theme="dark"] .weekly-delta-down { background: #4b302b; color: #f3aea7; }
+
+.weekly-balance-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; margin-bottom: 15px; align-items: start; }
+.weekly-neglected-list { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.weekly-neglected-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--canvas);
+  font-size: 12px;
+  font-weight: 630;
+  transition: border-color .14s, background .14s;
+}
+.weekly-neglected-pill:hover { border-color: var(--strong-border); background: var(--hover); color: var(--accent); }
+.weekly-neglected-pill .lucide { width: 13px; height: 13px; color: var(--subtle); }
+.weekly-balanced-note { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--active); color: var(--accent); font-size: 12px; font-weight: 600; }
+
+.weekly-reflection-form { display: grid; gap: 14px; }
+.weekly-reflection-field { display: grid; gap: 6px; }
+.weekly-reflection-field label { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 690; color: var(--text); }
+.weekly-reflection-field label .lucide { width: 15px; height: 15px; color: var(--accent); }
+.weekly-reflection-field textarea {
+  width: 100%;
+  min-height: 82px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.55;
+  resize: vertical;
+}
+.weekly-reflection-field textarea:focus { outline: 2px solid var(--focus); outline-offset: 1px; border-color: transparent; }
+.weekly-save-status { font-weight: 610; }
+
+/* Spaced Repetition Review Queue */
+.notes-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.notes-panel-head label { margin-bottom: 0; }
+.compact-review-btn { min-height: 29px; padding: 4px 9px; font-size: 11px; }
+.compact-review-btn .lucide { width: 13px; height: 13px; }
+.compact-review-btn.is-queued { background: var(--active); border-color: color-mix(in srgb, var(--accent) 26%, var(--strong-border)); color: var(--accent); }
+
+.review-ladder-banner {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 18px;
+  padding: 10px 13px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--active);
+  color: var(--accent);
+  font-size: 12px;
+}
+.review-ladder-banner .lucide { width: 15px; height: 15px; flex: 0 0 auto; }
+.review-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 9px; }
+.review-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 15px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.review-card.is-due { border-color: color-mix(in srgb, var(--accent) 24%, var(--border)); }
+.review-card-main { display: flex; align-items: flex-start; gap: 11px; flex: 1; min-width: 0; }
+.review-card-copy { flex: 1; min-width: 0; display: grid; gap: 5px; }
+.review-card-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.review-source-link { display: inline-flex; align-items: center; gap: 5px; font-size: 14px; font-weight: 680; overflow-wrap: anywhere; }
+.review-source-link:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.review-source-link .lucide { width: 14px; height: 14px; color: var(--subtle); }
+.review-card-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; font-size: 12px; color: var(--muted); }
+.review-subject-link:hover { color: var(--accent); text-decoration: underline; }
+.review-type-pill { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+.review-type-pill .lucide { width: 13px; height: 13px; }
+.review-stage { display: inline-flex; align-items: center; gap: 6px; font-weight: 620; }
+.review-pips { display: inline-flex; gap: 3px; }
+.review-pip { width: 7px; height: 7px; border-radius: 50%; background: var(--border); }
+.review-pip.is-filled { background: var(--focus); }
+.review-card-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 7px; }
+.review-card-actions .button { min-height: 32px; padding: 5px 10px; font-size: 12px; }
+.review-card-actions .icon-button[data-action="delete-review-item"]:hover { color: var(--danger); background: var(--danger-bg); }
+
 @media (max-width: 1050px) {
-  .study-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .study-summary, .weekly-metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (min-width: 761px) and (max-width: 970px), (max-width: 690px) {
-  .focus-grid, .study-analytics-grid { grid-template-columns: minmax(0, 1fr); }
+  .focus-grid, .study-analytics-grid, .study-goals-grid, .dashboard-goals, .weekly-balance-grid { grid-template-columns: minmax(0, 1fr); }
+  .review-card { flex-direction: column; align-items: stretch; }
+  .review-card-actions { justify-content: flex-end; flex-wrap: wrap; }
+}
+@media (max-width: 580px) {
+  .weekly-switcher { flex-wrap: wrap; justify-content: center; }
+  .weekly-metrics-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 500px) {
   .focus-quote { flex-wrap: wrap; }

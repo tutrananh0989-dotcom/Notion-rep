@@ -1,14 +1,16 @@
 import { request } from './api.js';
 import { manualSessionForm, openEditor, studyTasks } from './forms.js';
+import { computeWeeklyReviewStats, isoWeekKey, shiftIsoWeek } from './retention.js';
 import { dayMs, durationLabel, methods, studyDate } from './study.js';
-import { action, colors, html, icon, option, subjectMark } from './ui.js';
-import { pageHeading } from './views.js';
+import { action, colors, html, icon, option, subjectMark, subjectUrl } from './ui.js';
+import { pageHeading, studyGoalRings } from './views.js';
 
 const dateIndex = date => Date.parse(date) / dayMs;
 const dateKey = day => new Date(day * dayMs).toISOString().slice(0, 10);
 const exactDate = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 const shortDate = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
 const monthFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short' });
+const savedTimeFormat = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
 
 function dateLabel(date, formatter = exactDate) {
   return formatter.format(dateIndex(date) * dayMs);
@@ -162,10 +164,129 @@ function sessionLog(sessions, subjects, tasks, selected) {
     '</p>') + '</section>';
 }
 
+function formatSavedTime(iso) {
+  if (!iso) return 'Auto-saves as you write';
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return 'Saved';
+  return 'Saved · ' + savedTimeFormat.format(parsed);
+}
+
+function weeklyDeltaBadge(deltaMinutes, deltaPercent, prevMinutes) {
+  if (prevMinutes === 0 && deltaMinutes === 0) return '<span class="badge">Same as prev week</span>';
+  if (prevMinutes === 0 && deltaMinutes > 0) return '<span class="badge weekly-delta-up">+' + html(durationLabel(deltaMinutes)) + ' vs prev week</span>';
+  if (deltaMinutes === 0) return '<span class="badge">0m change vs prev week</span>';
+  const sign = deltaMinutes > 0 ? '+' : '−';
+  const pct = deltaPercent !== null ? ' (' + (deltaPercent > 0 ? '+' : '') + deltaPercent + '%)' : '';
+  const cls = deltaMinutes > 0 ? 'weekly-delta-up' : 'weekly-delta-down';
+  return '<span class="badge ' + cls + '">' + sign + html(durationLabel(Math.abs(deltaMinutes))) + pct + ' vs prev week</span>';
+}
+
+function weeklyReviewPanel(data, weekKey, currentWeekKey) {
+  const stats = computeWeeklyReviewStats(data, weekKey);
+  const entry = (data.weeklyReviews ?? []).find(item => item.weekKey === stats.range.weekKey) ??
+    { weekKey: stats.range.weekKey, wins: '', blockers: '', nextWeekFocus: '', updatedAt: null };
+  const isCurrent = stats.range.weekKey === currentWeekKey;
+  const prevKey = shiftIsoWeek(currentWeekKey, -1);
+  const nextKey = shiftIsoWeek(currentWeekKey, 1);
+  const relativeName = isCurrent ? 'This Week'
+    : stats.range.weekKey === prevKey ? 'Previous Week'
+      : stats.range.weekKey === nextKey ? 'Next Week'
+        : stats.range.weekKey;
+
+  const switcher = '<section class="study-panel weekly-switcher" aria-label="Week selector">' +
+    '<button type="button" class="button" data-action="weekly-prev">' + icon('chevron-left') + '<span>Previous Week</span></button>' +
+    '<div class="weekly-switcher-center">' +
+      '<div class="weekly-switcher-title"><strong>' + html(relativeName) + '</strong><span class="badge">' + html(stats.range.weekKey) + '</span></div>' +
+      '<p class="study-muted">' + html(stats.range.label) + ' (Mon–Sun)</p>' +
+      (isCurrent ? '' : '<button type="button" class="text-link weekly-jump-today" data-action="weekly-current">Back to This Week</button>') +
+    '</div>' +
+    '<button type="button" class="button" data-action="weekly-next"><span>Next Week</span>' + icon('chevron-right') + '</button>' +
+  '</section>';
+
+  const metrics = '<div class="weekly-metrics-grid" aria-label="Weekly summary metrics">' +
+    '<div class="study-panel weekly-metric-card">' +
+      '<div class="weekly-metric-head"><span class="metric-icon tone-sage">' + icon('clock') + '</span><span>Total Study Time</span></div>' +
+      '<strong class="weekly-metric-value">' + html(durationLabel(stats.totalMinutes)) + '</strong>' +
+      '<div class="weekly-metric-foot">' + weeklyDeltaBadge(stats.deltaMinutes, stats.deltaPercent, stats.prevMinutes) + '</div>' +
+    '</div>' +
+    '<div class="study-panel weekly-metric-card">' +
+      '<div class="weekly-metric-head"><span class="metric-icon tone-lavender">' + icon('circle-check') + '</span><span>Task Completion</span></div>' +
+      '<strong class="weekly-metric-value">' + stats.completionRate + '%</strong>' +
+      '<div class="weekly-metric-foot"><span class="study-muted">' + stats.completedCount + ' completed · ' + stats.createdCount + ' created</span></div>' +
+    '</div>' +
+    '<div class="study-panel weekly-metric-card">' +
+      '<div class="weekly-metric-head"><span class="metric-icon tone-peach">' + icon('star') + '</span><span>Average Focus Rating</span></div>' +
+      '<strong class="weekly-metric-value">' + (stats.avgFocusRating !== null ? stats.avgFocusRating + ' / 5' : '—') + '</strong>' +
+      '<div class="weekly-metric-foot"><span class="study-muted">' + (stats.ratedCount ? 'Across ' + stats.ratedCount + (stats.ratedCount === 1 ? ' rated session' : ' rated sessions') : 'No check-in ratings this week') + '</span></div>' +
+    '</div>' +
+    '<div class="study-panel weekly-metric-card">' +
+      '<div class="weekly-metric-head"><span class="metric-icon tone-sky">' + icon('book-open') + '</span><span>Most Studied Subject</span></div>' +
+      (stats.mostStudied
+        ? '<div class="weekly-top-subject">' + subjectMark(stats.mostStudied.subject, 'small-mark') +
+          '<strong>' + html(stats.mostStudied.subject.name) + '</strong></div>' +
+          '<div class="weekly-metric-foot"><span class="badge">' + html(durationLabel(stats.mostStudied.minutes)) + ' logged</span></div>'
+        : '<strong class="weekly-metric-value">—</strong><div class="weekly-metric-foot"><span class="study-muted">No focus sessions logged</span></div>') +
+    '</div>' +
+  '</div>';
+
+  const studiedSubjects = stats.subjectBreakdown.filter(row => row.minutes > 0);
+  const subjectBalance = '<div class="weekly-balance-grid">' +
+    '<section class="study-panel" aria-labelledby="weekly-subjects-heading"><div class="study-panel-heading">' +
+      '<div><h2 id="weekly-subjects-heading">Subject focus this week</h2><p class="study-muted">' + stats.sessionCount + (stats.sessionCount === 1 ? ' session logged' : ' sessions logged') + '</p></div></div>' +
+      (studiedSubjects.length
+        ? '<ul class="study-subject-bars">' + studiedSubjects.map(({ subject, minutes }) => {
+            const color = Object.hasOwn(colors, subject.color) ? subject.color : 'gray';
+            return '<li class="tone-' + color + '"><div>' + subjectMark(subject, 'tiny-mark') +
+              '<strong>' + html(subject.name) + '</strong><span>' + html(durationLabel(minutes)) + '</span></div>' +
+              '<progress value="' + minutes + '" max="' + Math.max(1, stats.totalMinutes) + '" aria-label="' + html(subject.name) + ' share"></progress></li>';
+          }).join('') + '</ul>'
+        : '<p class="study-muted">Log a Focus Studio or manual session during this week to see your subject balance.</p>') +
+    '</section>' +
+    '<section class="study-panel" aria-labelledby="weekly-neglected-heading"><div class="study-panel-heading">' +
+      '<div><h2 id="weekly-neglected-heading">Neglected subjects</h2><p class="study-muted">Active subjects with 0 focus minutes this week</p></div></div>' +
+      (stats.neglectedSubjects.length
+        ? '<ul class="weekly-neglected-list">' + stats.neglectedSubjects.map(subject =>
+            '<li><a class="weekly-neglected-pill" href="' + subjectUrl(subject.id) + '">' +
+              subjectMark(subject, 'tiny-mark') + '<span>' + html(subject.name) + '</span>' +
+              icon('arrow-up-right') + '</a></li>'
+          ).join('') + '</ul>'
+        : '<div class="weekly-balanced-note">' + icon('circle-check') + '<span>Every active subject received study time this week.</span></div>') +
+    '</section>' +
+  '</div>';
+
+  const reflection = '<section class="study-panel weekly-reflection-panel" aria-labelledby="weekly-reflection-heading">' +
+    '<div class="study-panel-heading">' +
+      '<div><h2 id="weekly-reflection-heading">Weekly Reflection</h2><p class="study-muted">Capture takeaways for ' + html(stats.range.label) + '</p></div>' +
+      '<span id="weekly-save-status" class="badge weekly-save-status" role="status" aria-live="polite">' + html(formatSavedTime(entry.updatedAt)) + '</span>' +
+    '</div>' +
+    '<form id="weekly-review-form" class="weekly-reflection-form" data-week-key="' + html(stats.range.weekKey) + '">' +
+      '<div class="weekly-reflection-field">' +
+        '<label for="weekly-wins">' + icon('sparkles') + '<span>Biggest Wins</span></label>' +
+        '<textarea id="weekly-wins" name="wins" rows="3" maxlength="10000" placeholder="What went well this week? Concepts mastered, milestones finished, habits kept…">' + html(entry.wins) + '</textarea>' +
+      '</div>' +
+      '<div class="weekly-reflection-field">' +
+        '<label for="weekly-blockers">' + icon('circle-alert') + '<span>What Slowed Me Down</span></label>' +
+        '<textarea id="weekly-blockers" name="blockers" rows="3" maxlength="10000" placeholder="Distractions, tough concepts, over-scheduled days, or missing resources…">' + html(entry.blockers) + '</textarea>' +
+      '</div>' +
+      '<div class="weekly-reflection-field">' +
+        '<label for="weekly-next-focus">' + icon('arrow-right') + '<span>Main Focus for Next Week</span></label>' +
+        '<textarea id="weekly-next-focus" name="nextWeekFocus" rows="3" maxlength="10000" placeholder="Top 1–2 priorities or study adjustments to carry into next week…">' + html(entry.nextWeekFocus) + '</textarea>' +
+      '</div>' +
+    '</form>' +
+  '</section>';
+
+  return switcher + metrics + subjectBalance + reflection;
+}
+
 export function createAnalytics({ main, getData, mutate, render, notify }) {
   let range = 12;
   let selected = '';
+  let tab = 'overview';
+  let weekKey = isoWeekKey();
+  let editingGoals = false;
   let tip;
+  let saveTimer;
+  let saveChain = Promise.resolve();
 
   function hideTip() {
     if (tip) tip.hidden = true;
@@ -174,6 +295,7 @@ export function createAnalytics({ main, getData, mutate, render, notify }) {
   function showTip(cell) {
     if (!cell) return;
     tip = main.querySelector('#study-day-tooltip');
+    if (!tip) return;
     tip.textContent = cell.dataset.tip;
     tip.hidden = false;
     const rect = cell.getBoundingClientRect();
@@ -183,10 +305,75 @@ export function createAnalytics({ main, getData, mutate, render, notify }) {
     tip.style.top = (y < 7 ? rect.bottom + 7 : y) + 'px';
   }
 
+  function updateSaveStatus(text) {
+    const status = main.querySelector('#weekly-save-status');
+    if (status) status.textContent = text;
+  }
+
+  function persistWeeklyForm(form) {
+    if (!form) return Promise.resolve();
+    const targetWeek = form.dataset.weekKey;
+    const payload = {
+      wins: form.elements.wins.value,
+      blockers: form.elements.blockers.value,
+      nextWeekFocus: form.elements.nextWeekFocus.value,
+    };
+    updateSaveStatus('Saving…');
+    const run = saveChain.then(async () => {
+      try {
+        const saved = await request('/weekly-reviews/' + encodeURIComponent(targetWeek), {
+          method: 'PUT',
+          body: payload,
+        });
+        const data = getData();
+        if (data) {
+          data.weeklyReviews ??= [];
+          const existing = data.weeklyReviews.find(item => item.weekKey === targetWeek);
+          if (existing) Object.assign(existing, saved);
+          else data.weeklyReviews.push(saved);
+        }
+        const liveForm = main.querySelector('#weekly-review-form');
+        if (liveForm && liveForm.dataset.weekKey === targetWeek &&
+          liveForm.elements.wins.value === payload.wins &&
+          liveForm.elements.blockers.value === payload.blockers &&
+          liveForm.elements.nextWeekFocus.value === payload.nextWeekFocus) {
+          delete liveForm.dataset.dirty;
+          updateSaveStatus(formatSavedTime(saved.updatedAt));
+        }
+      } catch (error) {
+        updateSaveStatus('Could not save');
+        notify(error.message, true);
+      }
+    });
+    saveChain = run.catch(() => {});
+    return run;
+  }
+
+  function flushWeeklyReview() {
+    clearTimeout(saveTimer);
+    const form = main.querySelector('#weekly-review-form[data-dirty]');
+    if (!form) return saveChain;
+    return persistWeeklyForm(form);
+  }
+
   main.addEventListener('pointerover', event => showTip(event.target.closest('.study-day')));
   main.addEventListener('pointerout', event => { if (event.target.matches('.study-day')) hideTip(); });
   main.addEventListener('focusin', event => showTip(event.target.closest('.study-day')));
-  main.addEventListener('focusout', event => { if (event.target.matches('.study-day')) hideTip(); });
+  main.addEventListener('focusout', event => {
+    if (event.target.matches('.study-day')) hideTip();
+    const form = event.target.closest('#weekly-review-form');
+    if (form && form.dataset.dirty && !form.contains(event.relatedTarget)) {
+      void flushWeeklyReview();
+    }
+  });
+  main.addEventListener('input', event => {
+    const form = event.target.closest('#weekly-review-form');
+    if (!form) return;
+    form.dataset.dirty = 'true';
+    updateSaveStatus('Unsaved changes…');
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => { void persistWeeklyForm(form); }, 650);
+  });
   main.addEventListener('scroll', hideTip, true);
   window.addEventListener('scroll', hideTip, { passive: true });
   main.addEventListener('keydown', event => {
@@ -220,8 +407,10 @@ export function createAnalytics({ main, getData, mutate, render, notify }) {
   }
 
   return {
+    flush: flushWeeklyReview,
     page(data) {
       const today = studyDate();
+      const currentWeekKey = isoWeekKey(today);
       const start = firstStudyDay(today, range);
       if (selected && (dateIndex(selected) < start || selected > today)) selected = '';
       const sessions = data.studySessions.filter(item => item.date <= today);
@@ -229,13 +418,27 @@ export function createAnalytics({ main, getData, mutate, render, notify }) {
       const recent = sessions.filter(item => dateIndex(item.date) >= start);
       const subjects = new Map(data.subjects.map(item => [item.id, item]));
       const tasks = new Map(data.tasks.map(item => [item.id, item]));
+
+      const tabs = '<nav class="tabs analytics-tabs" aria-label="Analytics sections">' +
+        '<button type="button" class="tab-button" data-action="analytics-tab" data-id="overview"' + (tab === 'overview' ? ' aria-current="page"' : '') + '>' +
+          icon('chart-no-axes-column') + '<span>Overview &amp; Heatmap</span></button>' +
+        '<button type="button" class="tab-button" data-action="analytics-tab" data-id="weekly"' + (tab === 'weekly' ? ' aria-current="page"' : '') + '>' +
+          icon('calendar-check') + '<span>Weekly Review</span></button>' +
+      '</nav>';
+
+      const body = tab === 'weekly'
+        ? weeklyReviewPanel(data, weekKey, currentWeekKey)
+        : studyGoalRings(data, { editing: editingGoals }) +
+          summaryCards(sessions.reduce((sum, item) => sum + item.durationMinutes, 0), daily.get(today)?.minutes ?? 0,
+            studyStreaks(daily, today)) +
+          heatmap(daily, subjects, today, start, range, selected) +
+          '<div class="study-analytics-grid">' + distribution(recent, subjects, range) + sessionLog(recent, subjects, tasks, selected) +
+          '</div><div id="study-day-tooltip" role="tooltip" hidden></div>';
+
       return '<div id="study-analytics">' + pageHeading('Analytics & Heatmap', '', {
         art: '<span class="page-icon tone-lavender">' + icon('chart-no-axes-column') + '</span>',
         controls: action('Log manual session', 'analytics-log-session', { glyph: 'plus', style: 'primary' }),
-      }) + summaryCards(sessions.reduce((sum, item) => sum + item.durationMinutes, 0), daily.get(today)?.minutes ?? 0,
-        studyStreaks(daily, today)) + heatmap(daily, subjects, today, start, range, selected) +
-        '<div class="study-analytics-grid">' + distribution(recent, subjects, range) + sessionLog(recent, subjects, tasks, selected) +
-        '</div><div id="study-day-tooltip" role="tooltip" hidden></div></div>';
+      }) + tabs + body + '</div>';
     },
     captureScroll() {
       const calendar = main.querySelector('#study-calendar');
@@ -258,9 +461,44 @@ export function createAnalytics({ main, getData, mutate, render, notify }) {
       }
     },
     actions: {
+      'analytics-tab': async nextTab => {
+        if (nextTab === tab) return;
+        await flushWeeklyReview();
+        tab = nextTab === 'weekly' ? 'weekly' : 'overview';
+        editingGoals = false;
+        render();
+      },
+      'weekly-prev': async () => {
+        await flushWeeklyReview();
+        weekKey = shiftIsoWeek(weekKey, -1);
+        render();
+      },
+      'weekly-next': async () => {
+        await flushWeeklyReview();
+        weekKey = shiftIsoWeek(weekKey, 1);
+        render();
+      },
+      'weekly-current': async () => {
+        await flushWeeklyReview();
+        weekKey = isoWeekKey();
+        render();
+      },
+      'edit-study-goals': () => {
+        editingGoals = true;
+        render();
+        main.querySelector('#inline-goal-daily')?.focus();
+        main.querySelector('#inline-goal-daily')?.select();
+      },
+      'cancel-edit-goals': () => {
+        editingGoals = false;
+        render();
+      },
       'analytics-day': date => { selected = selected === date ? '' : date; render(); },
       'analytics-clear-day': () => { selected = ''; render(); },
       'analytics-log-session': newSession,
+    },
+    closeGoalsEditor() {
+      editingGoals = false;
     },
   };
 }

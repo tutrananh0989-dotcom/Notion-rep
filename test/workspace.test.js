@@ -415,3 +415,104 @@ test('Focus Studio upgrades: parkingLot, ambientVolumes, and session check-ins m
   await api('DELETE', '/parking-lot?resolved=true', 204);
   assert.deepEqual(await api('GET', '/parking-lot', 200), []);
 });
+
+test('Retention upgrade: reviewQueue, weeklyReviews, and studyGoals migrate, validate, and persist atomically', async () => {
+  const sample = await api('POST', '/workspace/sample', 200, { confirm: true });
+  assert.deepEqual(sample.settings.studyGoals, { dailyMinutes: 120, weeklyMinutes: 720 });
+  assert.ok(sample.reviewQueue.length >= 5);
+  assert.ok(sample.weeklyReviews.length >= 1);
+
+  // Simulate legacy workspace.json missing reviewQueue, weeklyReviews, and studyGoals
+  const pathToWorkspace = path.join(directory, 'workspace.json');
+  const legacy = JSON.parse(await readFile(pathToWorkspace, 'utf8'));
+  delete legacy.reviewQueue;
+  delete legacy.weeklyReviews;
+  delete legacy.settings.studyGoals;
+  await stopServer();
+  await writeFile(pathToWorkspace, JSON.stringify(legacy));
+  await startServer();
+  const migrated = await api('GET', '/workspace', 200);
+  assert.deepEqual(migrated.reviewQueue, []);
+  assert.deepEqual(migrated.weeklyReviews, []);
+  assert.deepEqual(migrated.settings.studyGoals, { dailyMinutes: 120, weeklyMinutes: 720 });
+
+  // Study goals validation & persistence
+  await api('PATCH', '/settings/goals', 400, { dailyMinutes: 0 });
+  await api('PATCH', '/settings/goals', 400, { weeklyMinutes: 20000 });
+  const updatedGoals = await api('PATCH', '/settings/goals', 200, { dailyMinutes: 90, weeklyMinutes: 600 });
+  assert.deepEqual(updatedGoals.studyGoals, { dailyMinutes: 90, weeklyMinutes: 600 });
+
+  // Review Queue CRUD, deduplication, spaced-repetition grading, and cascade delete
+  const subject = migrated.subjects[0];
+  const material = migrated.resources.find(item => item.subjectId === subject.id);
+  await api('POST', '/review-queue', 400, { title: '', subjectId: subject.id });
+  await api('POST', '/review-queue', 400, { title: 'Bad ref', subjectId: subject.id, refType: 'link', refId: 'missing' });
+
+  const customItem = await api('POST', '/review-queue', 201, {
+    title: 'Active recall on graph BFS',
+    subjectId: subject.id,
+    refType: 'custom',
+    nextReviewDate: '2026-12-09',
+  });
+  assert.equal(customItem.stage, 0);
+
+  const noteItem = await api('POST', '/review-queue', 201, {
+    title: subject.name + ' · Subject notes',
+    subjectId: subject.id,
+    refType: 'note',
+    refId: subject.id,
+    nextReviewDate: '2026-12-09',
+  });
+  // Flagging same subject note twice returns existing entry without duplicating
+  const duplicateNote = await api('POST', '/review-queue', 200, {
+    title: subject.name + ' · Subject notes',
+    subjectId: subject.id,
+    refType: 'note',
+    refId: subject.id,
+  });
+  assert.equal(duplicateNote.id, noteItem.id);
+
+  const matItem = await api('POST', '/review-queue', 201, {
+    title: material.title,
+    subjectId: material.subjectId,
+    refType: material.type,
+    refId: material.id,
+    nextReviewDate: '2026-12-09',
+  });
+
+  await api('POST', '/review-queue/' + customItem.id + '/grade', 400, { result: 'maybe' });
+  const graded1 = await api('POST', '/review-queue/' + customItem.id + '/grade', 200, { result: 'good', date: '2026-12-09' });
+  assert.equal(graded1.stage, 1);
+  assert.equal(graded1.nextReviewDate, '2026-12-12');
+  const graded2 = await api('POST', '/review-queue/' + customItem.id + '/grade', 200, { result: 'good', date: '2026-12-12' });
+  assert.equal(graded2.stage, 2);
+  assert.equal(graded2.nextReviewDate, '2026-12-19');
+  const reset = await api('POST', '/review-queue/' + customItem.id + '/grade', 200, { result: 'again', date: '2026-12-19' });
+  assert.equal(reset.stage, 0);
+  assert.equal(reset.nextReviewDate, '2026-12-20');
+  assert.equal(reset.history.length, 3);
+
+  // Deleting a material removes its linked reviewQueue entry
+  await api('DELETE', '/resources/' + material.id, 204);
+  const queueAfterDelete = await api('GET', '/review-queue', 200);
+  assert.ok(!queueAfterDelete.some(item => item.id === matItem.id));
+
+  // Weekly Reviews API & validation
+  await api('PUT', '/weekly-reviews/invalid-week', 400, { wins: 'test' });
+  const emptyWeek = await api('GET', '/weekly-reviews/2026-W50', 200);
+  assert.equal(emptyWeek.wins, '');
+  const savedWeek = await api('PUT', '/weekly-reviews/2026-W50', 200, {
+    wins: 'Shipped spaced repetition queue',
+    blockers: 'Late night debugging',
+    nextWeekFocus: 'Consistent daily 2h focus blocks',
+  });
+  assert.equal(savedWeek.weekKey, '2026-W50');
+  assert.equal(savedWeek.wins, 'Shipped spaced repetition queue');
+
+  // Backup export & import round-trip preserves reviewQueue, weeklyReviews, and studyGoals
+  const backup = await api('GET', '/export', 200);
+  const restored = await api('POST', '/import', 200, backup);
+  assert.deepEqual(restored.settings.studyGoals, { dailyMinutes: 90, weeklyMinutes: 600 });
+  assert.equal(restored.reviewQueue.find(item => item.id === customItem.id).history.length, 3);
+  assert.equal(restored.weeklyReviews.find(item => item.weekKey === '2026-W50').nextWeekFocus, 'Consistent daily 2h focus blocks');
+});

@@ -5,6 +5,7 @@ import {
 import { readingStatuses } from './knowledge.js';
 import { materialUrl, parentSubject, readingBadge, tagCounts, tagEditor, tagLinks } from './knowledge-ui.js';
 import { isRecurring, recurrenceSummary } from './planner.js';
+import { computeGoalProgress } from './retention.js';
 import { durationLabel } from './study.js';
 import { stopRecurrenceButton, subtaskManager, subtaskProgressPill } from './today.js';
 
@@ -50,6 +51,82 @@ function metric(glyph, color, count, label) {
     '<div><strong>' + count + '</strong><span>' + html(label) + '</span></div></div>';
 }
 
+function goalRingSvg(percent, clampedPercent, tone, compact = false) {
+  const r = 44;
+  const circumference = 2 * Math.PI * r;
+  const offset = circumference * (1 - clampedPercent / 100);
+  return '<div class="goal-ring-visual tone-' + tone + (compact ? ' is-compact' : '') + '">' +
+    '<svg viewBox="0 0 108 108" class="goal-ring-svg" role="img" aria-label="' + percent + '% of study goal completed">' +
+      '<circle class="goal-ring-track" cx="54" cy="54" r="' + r + '"></circle>' +
+      '<circle class="goal-ring-progress" cx="54" cy="54" r="' + r + '" stroke-dasharray="' +
+        circumference.toFixed(2) + '" stroke-dashoffset="' + offset.toFixed(2) + '"></circle>' +
+    '</svg>' +
+    '<span class="goal-ring-pct">' + percent + '%</span>' +
+  '</div>';
+}
+
+export function studyGoalRings(data, { compact = false, editing = false } = {}) {
+  const { daily, weekly } = computeGoalProgress(data);
+  const statusCopy = goal => goal.reached
+    ? '<span class="badge goal-reached-badge">' + icon('circle-check') + '<span>Goal Reached</span></span>'
+    : '<span class="study-muted">' + html(durationLabel(goal.remaining)) + ' remaining</span>';
+
+  if (compact) {
+    return '<section class="dashboard-goals" aria-label="Study goal progress">' +
+      '<div class="study-panel dashboard-goal-card">' +
+        goalRingSvg(daily.percent, daily.clampedPercent, 'sage', true) +
+        '<div class="goal-ring-copy"><div class="goal-ring-title"><strong>Today’s Goal</strong>' + statusCopy(daily) + '</div>' +
+        '<p class="goal-ring-numbers">' + html(durationLabel(daily.logged)) + ' <span>/ ' + html(durationLabel(daily.goal)) + '</span></p></div>' +
+      '</div>' +
+      '<div class="study-panel dashboard-goal-card">' +
+        goalRingSvg(weekly.percent, weekly.clampedPercent, 'lavender', true) +
+        '<div class="goal-ring-copy"><div class="goal-ring-title"><strong>This Week’s Goal</strong>' + statusCopy(weekly) + '</div>' +
+        '<p class="goal-ring-numbers">' + html(durationLabel(weekly.logged)) + ' <span>/ ' + html(durationLabel(weekly.goal)) + '</span></p>' +
+        '<a class="text-link goal-mini-link" href="#/analytics">Analytics &amp; goals ' + icon('arrow-right') + '</a></div>' +
+      '</div>' +
+    '</section>';
+  }
+
+  const editForm = editing
+    ? '<form class="goal-inline-form" data-goals-form>' +
+        '<label class="field"><span>Daily goal (minutes)</span>' +
+          '<input id="inline-goal-daily" name="dailyMinutes" type="number" min="1" max="1440" step="5" value="' + daily.goal + '" required></label>' +
+        '<label class="field"><span>Weekly goal (minutes)</span>' +
+          '<input id="inline-goal-weekly" name="weeklyMinutes" type="number" min="1" max="10080" step="15" value="' + weekly.goal + '" required></label>' +
+        '<div class="goal-inline-actions">' +
+          '<button type="submit" class="button primary">Save goals</button>' +
+          '<button type="button" class="button" data-action="cancel-edit-goals">Cancel</button>' +
+        '</div>' +
+      '</form>'
+    : '';
+
+  return '<section class="study-panel study-goals-panel" aria-labelledby="study-goals-heading">' +
+    '<div class="study-panel-heading">' +
+      '<div><h2 id="study-goals-heading">Study Goals</h2><p class="study-muted">Daily target &amp; ISO week (' + html(weekly.weekLabel) + ')</p></div>' +
+      (editing ? '' : action('Edit Goals', 'edit-study-goals', { glyph: 'pencil' })) +
+    '</div>' +
+    editForm +
+    '<div class="study-goals-grid">' +
+      '<div class="goal-ring-card' + (daily.reached ? ' is-reached' : '') + '">' +
+        goalRingSvg(daily.percent, daily.clampedPercent, 'sage') +
+        '<div class="goal-ring-copy">' +
+          '<h3>Today’s Goal</h3>' +
+          '<p class="goal-ring-numbers">' + html(durationLabel(daily.logged)) + ' <span>of ' + html(durationLabel(daily.goal)) + '</span></p>' +
+          statusCopy(daily) +
+        '</div>' +
+      '</div>' +
+      '<div class="goal-ring-card' + (weekly.reached ? ' is-reached' : '') + '">' +
+        goalRingSvg(weekly.percent, weekly.clampedPercent, 'lavender') +
+        '<div class="goal-ring-copy">' +
+          '<h3>This Week’s Goal</h3>' +
+          '<p class="goal-ring-numbers">' + html(durationLabel(weekly.logged)) + ' <span>of ' + html(durationLabel(weekly.goal)) + '</span></p>' +
+          statusCopy(weekly) +
+        '</div>' +
+      '</div>' +
+    '</div>' +
+  '</section>';
+}
+
 export function dashboard(data) {
   const openTasks = data.tasks.filter(task => task.status !== 'Done');
   const upcoming = openTasks.filter(upcomingDeadline)
@@ -64,7 +141,9 @@ export function dashboard(data) {
     metric('book-open', 'sage', data.subjects.length, 'Subjects') +
     metric('list-todo', 'lavender', openTasks.length, 'Open tasks') +
     metric('calendar-days', 'peach', data.tasks.filter(soon).length, 'Due in the next 7 days') +
-    '</section><section class="dashboard-section" aria-labelledby="subject-heading"><div class="section-heading">' +
+    '</section>' +
+    studyGoalRings(data, { compact: true }) +
+    '<section class="dashboard-section" aria-labelledby="subject-heading"><div class="section-heading">' +
     '<h2 id="subject-heading">My subjects</h2>' + action('New subject', 'new-subject', { glyph: 'plus', style: 'primary' }) +
     '</div>' + (cards.length ? '<div class="subject-grid">' + cards.join('') + '</div>' :
       empty('book-open', 'No subjects yet', 'Create a subject to start organizing your study work.')) +
@@ -146,6 +225,7 @@ function materialRows(items, data, { task, tagView = false, suffix = '' } = {}) 
     if (attachedTask) meta.push(attachedTask.title);
     const href = isFile ? item.fileUrl : item.url;
     const titleLink = tagView ? materialUrl(item, isFile) : href;
+    const queued = (data.reviewQueue ?? []).some(entry => entry.refType === item.type && entry.refId === item.id);
     return '<li class="material-row"><span class="material-icon tone-' + (isFile ? 'sage' : 'lavender') + '">' +
       icon(isFile ? 'file-text' : 'link-2') + '</span><div class="material-copy"><a id="material-' + html(item.id) + '" href="' + html(titleLink) +
       '"' + (tagView ? '' : ' target="_blank" rel="noopener noreferrer"') + '>' + html(item.title) + '</a><p>' +
@@ -153,7 +233,11 @@ function materialRows(items, data, { task, tagView = false, suffix = '' } = {}) 
       (tagView ? parentSubject(data.subjects.find(subject => subject.id === item.subjectId)) : '') +
       tagEditor(item, 'resources', suffix) + '</div>' + readingBadge(item) +
       (item.category ? '<span class="badge category-badge">' + html(item.category) + '</span>' : '') +
-      '<div class="material-actions"><a class="icon-button" href="' + html(href) +
+      '<div class="material-actions">' +
+      '<button type="button" class="button compact-review-btn' + (queued ? ' is-queued' : '') + '" data-action="queue-material" data-id="' + html(item.id) +
+      '" title="' + (queued ? 'Open in Review Queue' : 'Add to Review Queue') + '">' +
+      icon('brain') + '<span>' + (queued ? 'In Review Queue' : 'Add to Review Queue') + '</span></button>' +
+      '<a class="icon-button" href="' + html(href) +
       '" target="_blank" rel="noopener noreferrer" title="Open material" aria-label="Open material">' + icon('external-link') + '</a>' +
       (isFile ? '<a class="button material-preview" href="' + materialUrl(item, true) + '">Preview</a>' +
         '<a class="icon-button" href="' + html(href) + '?download=1" title="Download file" aria-label="Download file">' +
@@ -189,11 +273,18 @@ export function subjectPage(data, subject, tab, filters, split, uiState = {}) {
   const heading = pageHeading(subject.name, subject.description, { art: subjectMark(subject, 'large-mark'), controls });
   const content = {
     tasks: () => taskFilters(filters, subject.id) + '<div id="task-list">' + taskList(data, filters, subject.id, uiState) + '</div>',
-    notes: () => '<form class="notes-panel" id="notes-form" data-id="' + html(subject.id) +
-      '"><label for="subject-notes">Subject notes</label><textarea id="subject-notes" name="notes" rows="12" maxlength="100000" ' +
-      'placeholder="Write your notes here. Plain text and Markdown are welcome.">' + html(subject.notes) +
-      '</textarea><div class="flex items-center justify-end notes-actions"><button class="button primary" type="submit">' +
-      icon('check') + ' Save notes</button></div></form>',
+    notes: () => {
+      const noteQueued = (data.reviewQueue ?? []).some(entry => entry.refType === 'note' && entry.refId === subject.id);
+      return '<form class="notes-panel" id="notes-form" data-id="' + html(subject.id) +
+        '"><div class="notes-panel-head"><label for="subject-notes">Subject notes</label>' +
+        '<button type="button" class="button compact-review-btn' + (noteQueued ? ' is-queued' : '') +
+        '" data-action="queue-subject-note" data-id="' + html(subject.id) + '">' + icon('brain') +
+        '<span>' + (noteQueued ? 'In Review Queue' : 'Add to Review Queue') + '</span></button></div>' +
+        '<textarea id="subject-notes" name="notes" rows="12" maxlength="100000" ' +
+        'placeholder="Write your notes here. Plain text and Markdown are welcome.">' + html(subject.notes) +
+        '</textarea><div class="flex items-center justify-end notes-actions"><button class="button primary" type="submit">' +
+        icon('check') + ' Save notes</button></div></form>';
+    },
     materials: () => materialList(data.resources.filter(item => item.subjectId === subject.id), data, subject, undefined,
       { status: filters.readingStatus }),
   };

@@ -9,6 +9,10 @@ import { sequenceTasks } from './public/js/roadmap-order.js';
 import { methods, studyDate, youtubeId } from './public/js/study.js';
 import { capturedUrl, fileKind, maxTagLength, normalizeTag, readingStatuses } from './public/js/knowledge.js';
 import { calculateNextOccurrence, dayOfWeek, frequencies } from './public/js/planner.js';
+import {
+  defaultStudyGoals, gradeReviewItem, isoWeekKey, isoWeekRange,
+  maxReviewStage, reviewRefTypes, reviewResults, shiftIsoWeek,
+} from './public/js/retention.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(root, process.env.STUDY_DESK_DATA_DIR || 'data');
@@ -28,6 +32,7 @@ const defaultSettings = () => ({
   sidebarCollapsed: false,
   dailyCapacityMinutes: 240,
   ambientVolumes: defaultAmbientVolumes(),
+  studyGoals: defaultStudyGoals(),
 });
 
 function defaultFocus() {
@@ -298,6 +303,15 @@ function ambientVolumesFields(value) {
   };
 }
 
+function studyGoalsFields(value) {
+  if (value == null) return defaultStudyGoals();
+  const input = object(value);
+  return {
+    dailyMinutes: wholeNumber(input.dailyMinutes ?? 120, 1, 1440, 'Daily study goal minutes'),
+    weeklyMinutes: wholeNumber(input.weeklyMinutes ?? 720, 1, 10080, 'Weekly study goal minutes'),
+  };
+}
+
 function settingsFields(data) {
   if (typeof data.sidebarCollapsed !== 'boolean') invalid('Sidebar collapsed must be true or false.');
   const dailyCapacityMinutes = wholeNumber(data.dailyCapacityMinutes ?? 240, 1, 1440, 'Daily capacity minutes');
@@ -306,6 +320,73 @@ function settingsFields(data) {
     sidebarCollapsed: data.sidebarCollapsed,
     dailyCapacityMinutes,
     ambientVolumes: ambientVolumesFields(data.ambientVolumes),
+    studyGoals: studyGoalsFields(data.studyGoals),
+  };
+}
+
+function reviewHistoryFields(value = []) {
+  if (!Array.isArray(value)) invalid('Review history must be a list.');
+  if (value.length > 500) invalid('Review history exceeds maximum length.');
+  return value.map(entry => {
+    const item = object(entry);
+    const date = calendarDate(item.date, 'review history date');
+    if (!date) invalid('Invalid review history date.');
+    return { date, result: choice(item.result, reviewResults, 'review result') };
+  });
+}
+
+function reviewQueueFields(data, workspace, { strictRef = true } = {}) {
+  const item = object(data);
+  const subjectId = identifier(item.subjectId, 'subject');
+  if (!workspace.subjects.some(subject => subject.id === subjectId)) invalid('Choose an existing subject.');
+  const refType = choice(item.refType ?? 'custom', reviewRefTypes, 'review source type');
+  let refId;
+  if (refType === 'note') {
+    refId = item.refId == null || item.refId === '' ? subjectId : identifier(item.refId, 'reference ID');
+    if (strictRef && refId !== subjectId) invalid('Note reference must match its subject.');
+  } else if (refType === 'file' || refType === 'link') {
+    if (item.refId != null && item.refId !== '') {
+      refId = identifier(item.refId, 'material reference ID');
+      if (strictRef) {
+        const resource = workspace.resources.find(res => res.id === refId);
+        if (!resource || resource.subjectId !== subjectId || resource.type !== refType) {
+          invalid('Choose an existing study material that belongs to this subject.');
+        }
+      }
+    }
+  } else if (item.refId != null && item.refId !== '') {
+    refId = identifier(item.refId, 'reference ID');
+  }
+  const stage = wholeNumber(item.stage ?? 0, 0, maxReviewStage, 'Review stage');
+  const nextReviewDate = item.nextReviewDate == null || item.nextReviewDate === ''
+    ? studyDate()
+    : calendarDate(item.nextReviewDate, 'next review date');
+  if (!nextReviewDate) invalid('Invalid next review date.');
+  const result = {
+    title: string(item.title, 'Review title', 200, true).trim(),
+    subjectId,
+    refType,
+    stage,
+    nextReviewDate,
+    history: reviewHistoryFields(item.history ?? []),
+  };
+  if (refId !== undefined) result.refId = refId;
+  if (item.lastReviewedAt != null && item.lastReviewedAt !== '') {
+    result.lastReviewedAt = timestamp(item.lastReviewedAt);
+  }
+  return result;
+}
+
+function weeklyReviewFields(data, weekKeyOverride) {
+  const item = object(data);
+  const weekKey = weekKeyOverride ?? item.weekKey;
+  if (!isoWeekRange(weekKey)) invalid('Invalid ISO week key (expected YYYY-Www).');
+  return {
+    weekKey,
+    wins: string(item.wins ?? '', 'Biggest wins', 10000),
+    blockers: string(item.blockers ?? '', 'What slowed me down', 10000),
+    nextWeekFocus: string(item.nextWeekFocus ?? '', 'Main focus for next week', 10000),
+    updatedAt: item.updatedAt ? timestamp(item.updatedAt) : new Date().toISOString(),
   };
 }
 
@@ -375,8 +456,8 @@ function fileName(value) {
 function emptyWorkspace() {
   return {
     version, workspaceId: randomUUID(), subjects: [], tasks: [], resources: [], inbox: [],
-    dailyPlans: {}, parkingLot: [], settings: defaultSettings(), roadmapOrder: [], focus: defaultFocus(),
-    studySessions: [], retiredStudyTargets: [],
+    dailyPlans: {}, parkingLot: [], reviewQueue: [], weeklyReviews: [], settings: defaultSettings(),
+    roadmapOrder: [], focus: defaultFocus(), studySessions: [], retiredStudyTargets: [],
   };
 }
 
@@ -443,25 +524,96 @@ function starterWorkspace(sample = false) {
       newRecord({ type: 'note', content: 'Summarize the mistakes from the last practice quiz.' }),
       newRecord({ type: 'link', content: 'OpenStax writing guide', url: 'https://openstax.org/details/books/writing-guide' }),
     ];
+    const currentWeekRange = isoWeekRange(isoWeekKey(date(0)));
     result.studySessions = Array.from({ length: 30 }, (_, index) => {
       const day = date(index - 29);
-      const subject = subjects[index % subjects.length];
+      const inCurrentWeek = day >= currentWeekRange.startDate && day <= currentWeekRange.endDate;
+      // Keep the 3rd subject neglected during the current week so Weekly Review highlights it immediately.
+      const subject = inCurrentWeek ? subjects[index % 2] : subjects[index % subjects.length];
       const task = tasks.find(item => item.subjectId === subject.id && item.startDate <= day && day <= item.deadline);
       const completed = new Date(day + 'T00:00:00');
       completed.setHours([9, 14, 18, 11, 16][index % 5], 10 + index % 35);
       const sampleNotes = {
         29: ['Completed balanced BST deletion trace and 2 practice exercises.', 5],
         28: ['Collected 6 serif/sans-serif font pairings for typography board.', 4],
-        27: ['Outlined thesis statement and mapped primary citations.', 4],
+        27: ['Reviewed AVL rotations and complexity proofs.', 5],
+        26: ['Studied grid hierarchy and visual contrast principles.', 4],
+        25: ['Worked through graph BFS/DFS worksheet.', 4],
+        24: ['Annotated literature review source quotes.', 3],
+        23: ['Drafted research outline thesis and topic sentences.', 4],
       };
-      const [summary, focusRating] = sampleNotes[index] ?? ['', null];
+      const [summary, focusRating] = sampleNotes[index] ?? ['', index >= 16 ? [4, 5, 3, 4][index % 4] : null];
+      const duration = index === 29 ? 75 : [25, 52, 45, 50, 90, 35][index % 6];
       return {
         id: randomUUID(), subjectId: subject.id, taskId: task?.id ?? null, date: day,
         timestamp: new Date(Math.min(now.getTime(), completed.getTime())).toISOString(),
-        method: ['pomodoro', '52-17', 'manual'][index % 3], durationMinutes: [25, 52, 40, 50, 104, 20][index % 6],
+        method: ['pomodoro', '52-17', 'manual'][index % 3], durationMinutes: duration,
         summary, focusRating,
       };
     });
+    result.reviewQueue = [
+      {
+        id: randomUUID(),
+        title: 'Data Structures · Subject notes (BST & Graph trace)',
+        subjectId: subjects[0].id,
+        refType: 'note',
+        refId: subjects[0].id,
+        stage: 0,
+        nextReviewDate: date(-1),
+        history: [],
+      },
+      {
+        id: randomUUID(),
+        title: result.resources[0].title,
+        subjectId: subjects[0].id,
+        refType: 'link',
+        refId: result.resources[0].id,
+        stage: 1,
+        nextReviewDate: date(0),
+        lastReviewedAt: new Date(date(-3) + 'T10:30:00').toISOString(),
+        history: [{ date: date(-3), result: 'good' }],
+      },
+      {
+        id: randomUUID(),
+        title: 'Explain time complexity of red-black tree balancing',
+        subjectId: subjects[0].id,
+        refType: 'custom',
+        stage: 0,
+        nextReviewDate: date(0),
+        history: [],
+      },
+      {
+        id: randomUUID(),
+        title: result.resources[1].title,
+        subjectId: subjects[1].id,
+        refType: 'link',
+        refId: result.resources[1].id,
+        stage: 2,
+        nextReviewDate: date(3),
+        lastReviewedAt: new Date(date(-4) + 'T15:00:00').toISOString(),
+        history: [{ date: date(-7), result: 'good' }, { date: date(-4), result: 'good' }],
+      },
+      {
+        id: randomUUID(),
+        title: 'Contrast ratios & typographic scale hierarchy',
+        subjectId: subjects[1].id,
+        refType: 'custom',
+        stage: 3,
+        nextReviewDate: date(8),
+        lastReviewedAt: new Date(date(-6) + 'T11:15:00').toISOString(),
+        history: [{ date: date(-16), result: 'good' }, { date: date(-13), result: 'good' }, { date: date(-6), result: 'good' }],
+      },
+    ];
+    const prevWeekKey = shiftIsoWeek(isoWeekKey(date(0)), -1);
+    result.weeklyReviews = [
+      {
+        weekKey: prevWeekKey,
+        wins: 'Finished sorting exercises ahead of schedule and maintained a steady 52/17 study rhythm.',
+        blockers: 'Spent extra time re-reading notes instead of practicing active recall early in the week.',
+        nextWeekFocus: 'Prioritize Academic Writing outline and stay on top of spaced repetition reviews.',
+        updatedAt: new Date(date(-2) + 'T19:00:00').toISOString(),
+      },
+    ];
   }
   return result;
 }
@@ -511,9 +663,13 @@ try {
 const needsAmbientMigration = !workspace.settings?.ambientVolumes ||
   typeof workspace.settings.ambientVolumes !== 'object' ||
   ['brownNoise', 'rain', 'whiteNoise'].some(key => workspace.settings.ambientVolumes[key] == null);
+const needsGoalsMigration = !workspace.settings?.studyGoals ||
+  typeof workspace.settings.studyGoals !== 'object' ||
+  ['dailyMinutes', 'weeklyMinutes'].some(key => workspace.settings.studyGoals[key] == null);
 if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus == null || workspace.studySessions == null ||
-  workspace.inbox == null || workspace.dailyPlans == null || !Array.isArray(workspace.parkingLot) || workspace.settings == null ||
-  workspace.settings.dailyCapacityMinutes == null || needsAmbientMigration ||
+  workspace.inbox == null || workspace.dailyPlans == null || !Array.isArray(workspace.parkingLot) ||
+  !Array.isArray(workspace.reviewQueue) || !Array.isArray(workspace.weeklyReviews) ||
+  workspace.settings == null || workspace.settings.dailyCapacityMinutes == null || needsAmbientMigration || needsGoalsMigration ||
   [...workspace.tasks, ...workspace.resources].some(item => item.tags == null) ||
   workspace.tasks.some(item => !Array.isArray(item.subtasks) || item.recurrence === undefined) ||
   workspace.resources.some(item => item.readingStatus == null) ||
@@ -531,6 +687,15 @@ if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus 
         createdAt: item.createdAt ?? new Date().toISOString(),
       }))
     : [];
+  workspace.reviewQueue = Array.isArray(workspace.reviewQueue)
+    ? workspace.reviewQueue.map(item => ({
+        id: item.id ?? randomUUID(),
+        ...reviewQueueFields(item, workspace, { strictRef: false }),
+      }))
+    : [];
+  workspace.weeklyReviews = Array.isArray(workspace.weeklyReviews)
+    ? workspace.weeklyReviews.map(item => weeklyReviewFields(item))
+    : [];
   workspace.settings = {
     ...defaultSettings(),
     ...workspace.settings,
@@ -539,6 +704,12 @@ if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus 
       ...defaultAmbientVolumes(),
       ...(workspace.settings?.ambientVolumes && typeof workspace.settings.ambientVolumes === 'object'
         ? workspace.settings.ambientVolumes
+        : {}),
+    }),
+    studyGoals: studyGoalsFields({
+      ...defaultStudyGoals(),
+      ...(workspace.settings?.studyGoals && typeof workspace.settings.studyGoals === 'object'
+        ? workspace.settings.studyGoals
         : {}),
     }),
   };
@@ -692,11 +863,22 @@ app.post('/api/workspace/:action', async (req, res) => {
     const file = uploadPath(storageName);
     addedFiles.push(file);
     await writeFile(file, content, { flag: 'wx', mode: 0o600, flush: true });
-    sample.resources.push(newRecord({
+    const fileResource = newRecord({
       subjectId: sample.subjects[0].id, taskId: sample.tasks[3].id, type: 'file', title: 'Graph traversal worksheet',
       originalName: 'graph-traversal.md', storageName, size: Buffer.byteLength(content), category: 'Practice',
       tags: ['exam', 'reference'], readingStatus: 'In Progress',
-    }));
+    });
+    sample.resources.push(fileResource);
+    sample.reviewQueue.push({
+      id: randomUUID(),
+      title: fileResource.title,
+      subjectId: fileResource.subjectId,
+      refType: 'file',
+      refId: fileResource.id,
+      stage: 1,
+      nextReviewDate: sample.tasks[3].deadline,
+      history: [],
+    });
     return Object.assign(draft, sample);
   });
   res.json(publicWorkspace(result));
@@ -831,6 +1013,78 @@ app.post('/api/parking-lot/:id/send-to-inbox', async (req, res) => {
   res.status(201).json(result);
 });
 
+app.get('/api/review-queue', (_req, res) => res.json(workspace.reviewQueue));
+app.post('/api/review-queue', async (req, res) => {
+  const body = object(req.body);
+  const { item, created } = await update(draft => {
+    const fields = reviewQueueFields(body, draft);
+    if (fields.refType !== 'custom' && fields.refId) {
+      const existing = draft.reviewQueue.find(entry => entry.refType === fields.refType && entry.refId === fields.refId);
+      if (existing) return { item: existing, created: false };
+    }
+    const record = { id: randomUUID(), ...fields };
+    draft.reviewQueue.push(record);
+    return { item: record, created: true };
+  });
+  res.status(created ? 201 : 200).json(item);
+});
+app.route('/api/review-queue/:id').patch(async (req, res) => {
+  const item = await update(draft => {
+    const record = find(draft.reviewQueue, req.params.id);
+    Object.assign(record, reviewQueueFields({ ...record, ...object(req.body) }, draft, { strictRef: false }));
+    return record;
+  });
+  res.json(item);
+}).delete(async (req, res) => {
+  await update(draft => {
+    const record = find(draft.reviewQueue, req.params.id);
+    draft.reviewQueue.splice(draft.reviewQueue.indexOf(record), 1);
+  });
+  res.sendStatus(204);
+});
+app.post('/api/review-queue/:id/grade', async (req, res) => {
+  const body = object(req.body);
+  const result = choice(body.result, reviewResults, 'review result');
+  const today = body.date ? calendarDate(body.date, 'review date') : studyDate();
+  if (!today) invalid('Invalid review date.');
+  const item = await update(draft => {
+    const record = find(draft.reviewQueue, req.params.id);
+    const updated = gradeReviewItem(record, result, today);
+    Object.assign(record, updated);
+    return record;
+  });
+  res.json(item);
+});
+
+app.get('/api/weekly-reviews', (_req, res) => res.json(workspace.weeklyReviews));
+app.get('/api/weekly-reviews/:weekKey', (req, res) => {
+  const { weekKey } = req.params;
+  if (!isoWeekRange(weekKey)) invalid('Invalid ISO week key (expected YYYY-Www).');
+  const existing = workspace.weeklyReviews.find(item => item.weekKey === weekKey);
+  res.json(existing ?? { weekKey, wins: '', blockers: '', nextWeekFocus: '', updatedAt: null });
+});
+const saveWeeklyReview = async (req, res) => {
+  const { weekKey } = req.params;
+  if (!isoWeekRange(weekKey)) invalid('Invalid ISO week key (expected YYYY-Www).');
+  const body = object(req.body);
+  const item = await update(draft => {
+    const existing = draft.weeklyReviews.find(entry => entry.weekKey === weekKey);
+    const merged = weeklyReviewFields({
+      ...(existing ?? {}),
+      ...body,
+      updatedAt: new Date().toISOString(),
+    }, weekKey);
+    if (existing) {
+      Object.assign(existing, merged);
+      return existing;
+    }
+    draft.weeklyReviews.push(merged);
+    return merged;
+  });
+  res.json(item);
+};
+app.route('/api/weekly-reviews/:weekKey').put(saveWeeklyReview).patch(saveWeeklyReview);
+
 function roadmapIds(value, tasks) {
   if (!Array.isArray(value)) invalid('Roadmap order must be a list of task IDs.');
   const ids = new Set(tasks.map(task => task.id));
@@ -896,6 +1150,10 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
         Object.assign(record, changes);
         if (transitioningToDone && record.recurrence?.enabled && !body.skipRollover) {
           applyTaskRollover(record, body.completedDate);
+        } else if (transitioningToDone) {
+          record.completedAt = new Date().toISOString();
+        } else if (changes.status !== 'Done') {
+          delete record.completedAt;
         }
         for (const resource of draft.resources.filter(item => item.taskId === record.id)) {
           resource.subjectId = record.subjectId;
@@ -919,6 +1177,7 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
         }
         draft.tasks = draft.tasks.filter(item => item.subjectId !== id);
         draft.resources = draft.resources.filter(item => item.subjectId !== id);
+        draft.reviewQueue = draft.reviewQueue.filter(item => item.subjectId !== id);
       } else {
         retireStudyTarget(draft, record.subjectId, id);
         draft.resources = draft.resources.filter(item => item.taskId !== id);
@@ -1053,6 +1312,7 @@ app.route('/api/resources/:id').patch(editResource).put(editResource).delete(asy
   await update(draft => {
     const record = find(draft.resources, req.params.id);
     draft.resources = draft.resources.filter(item => item.id !== record.id);
+    draft.reviewQueue = draft.reviewQueue.filter(item => !((item.refType === 'file' || item.refType === 'link') && item.refId === record.id));
   });
   res.sendStatus(204);
 });
@@ -1163,6 +1423,7 @@ const completeOrRolloverTask = async (req, res) => {
     if (body.stopRepeating) {
       record.recurrence = null;
       record.status = 'Done';
+      record.completedAt = new Date().toISOString();
       return { task: record, rolledOver: false, nextDate: null };
     }
     if (record.recurrence?.enabled) {
@@ -1170,6 +1431,7 @@ const completeOrRolloverTask = async (req, res) => {
       return { task: record, rolledOver: true, nextDate };
     }
     record.status = 'Done';
+    record.completedAt = new Date().toISOString();
     return { task: record, rolledOver: false, nextDate: null };
   });
   res.json(result);
@@ -1258,7 +1520,10 @@ const editSettings = async (req, res) => {
     const ambientVolumes = body.ambientVolumes !== undefined
       ? { ...defaultAmbientVolumes(), ...previous.ambientVolumes, ...object(body.ambientVolumes) }
       : previous.ambientVolumes;
-    draft.settings = settingsFields({ ...previous, ...body, ambientVolumes });
+    const studyGoals = body.studyGoals !== undefined
+      ? { ...defaultStudyGoals(), ...previous.studyGoals, ...object(body.studyGoals) }
+      : previous.studyGoals;
+    draft.settings = settingsFields({ ...previous, ...body, ambientVolumes, studyGoals });
     return draft.settings;
   });
   res.json(settings);
@@ -1272,6 +1537,15 @@ app.patch('/api/settings/capacity', async (req, res) => {
   const settings = await update(draft => {
     const dailyCapacityMinutes = wholeNumber(body.dailyCapacityMinutes, 1, 1440, 'Daily capacity minutes');
     draft.settings = settingsFields({ ...draft.settings, dailyCapacityMinutes });
+    return draft.settings;
+  });
+  res.json(settings);
+});
+app.patch('/api/settings/goals', async (req, res) => {
+  const body = object(req.body);
+  const settings = await update(draft => {
+    const studyGoals = studyGoalsFields({ ...defaultStudyGoals(), ...draft.settings.studyGoals, ...body });
+    draft.settings = settingsFields({ ...draft.settings, studyGoals });
     return draft.settings;
   });
   res.json(settings);
@@ -1346,6 +1620,17 @@ async function restoreWorkspace(input, draft, addedFiles) {
     if (type === 'link') return fields;
     const metadata = restoreFile(item);
     return Object.assign(metadata, fields);
+  });
+  restored.reviewQueue = uniqueRecords(input.reviewQueue ?? [], 'Review queue', item =>
+    reviewQueueFields(item, restored, { strictRef: false }));
+  const weeklyInput = input.weeklyReviews ?? [];
+  if (!Array.isArray(weeklyInput)) invalid('Weekly reviews must be a list.');
+  const seenWeeks = new Set();
+  restored.weeklyReviews = weeklyInput.map(entry => {
+    const record = weeklyReviewFields(entry);
+    if (seenWeeks.has(record.weekKey)) invalid('Duplicate week in weekly reviews.');
+    seenWeeks.add(record.weekKey);
+    return record;
   });
   restored.inbox = importRecords(input.inbox ?? [], 'Inbox', item => {
     const type = choice(item.type, ['note', 'link', 'file'], 'Inbox type');
