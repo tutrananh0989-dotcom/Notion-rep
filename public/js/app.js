@@ -3,9 +3,13 @@ import { createAnalytics } from './analytics.js';
 import { setupCommands } from './commands.js';
 import { createFocusStudio } from './focus.js';
 import { importForm, materialForm, openEditor, subjectForm, taskForm } from './forms.js';
+import { captureBar, createInbox, inboxPage } from './inbox.js';
+import { normalizeTag, readingStatuses } from './knowledge.js';
+import { tagCounts, tagEditor } from './knowledge-ui.js';
+import { createPreview } from './preview.js';
 import { roadmapDrawer, roadmapPage, roadmapTasks } from './roadmap.js';
 import { action, empty, html, icon, iconAction, notify, refreshIcons, subjectMark, subjectUrl } from './ui.js';
-import { allTasks, dashboard, materialList, settingsPage, subjectPage, taskList, taskPage } from './views.js';
+import { allTasks, dashboard, materialList, settingsPage, subjectPage, tagsPage, taskList, taskPage } from './views.js';
 
 const main = document.querySelector('main');
 const subjectNav = document.querySelector('#subject-nav');
@@ -15,7 +19,7 @@ const themeButton = document.querySelector('#theme-toggle');
 const sidebarButton = document.querySelector('.sidebar-toggle');
 const drawer = document.querySelector('#roadmap-drawer');
 const mobile = matchMedia('(max-width: 900px)');
-const filters = { search: '', status: '', priority: '' };
+const filters = { search: '', status: '', priority: '', readingStatus: '' };
 const roadmap = { subjectId: '', mode: 'auto', view: 'timeline', scale: 'week', adding: false };
 let data;
 let sidebarOpen = false;
@@ -26,16 +30,22 @@ let dragRow;
 let dropRow;
 const focus = createFocusStudio({ main, getData: () => data, mutate, notify });
 const analytics = createAnalytics({ main, getData: () => data, mutate, render, notify });
+const preview = createPreview({ main, getData: () => data, mutate });
+const inboxActions = createInbox({ getData: () => data, mutate, openSubjectForm: editSubject, flushNotes: preview.flush });
 const workspaceChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('study-desk.workspace') : null;
 workspaceChanges?.addEventListener('message', () => load());
 
 function route() {
-  const [section, id, tab, materialId] = location.hash.slice(1).split('/').filter(Boolean);
+  const [section, id, tab, materialId, mode] = location.hash.slice(1).split('/').filter(Boolean);
   if (section === 'subjects') {
-    return { section, id, tab: ['notes', 'materials'].includes(tab) ? tab : 'tasks', materialId };
+    return { section, id, tab: ['notes', 'materials'].includes(tab) ? tab : 'tasks', materialId, preview: mode === 'preview' };
+  }
+  if (section === 'tags') {
+    try { return { section, tag: id ? decodeURIComponent(id) : '' }; }
+    catch { return { section, tag: '' }; }
   }
   if (section === 'tasks' && id) return { section: 'task', id };
-  if (['tasks', 'roadmap', 'focus', 'analytics', 'settings'].includes(section)) return { section };
+  if (['tasks', 'roadmap', 'focus', 'analytics', 'settings', 'inbox'].includes(section)) return { section };
   return { section: 'dashboard' };
 }
 
@@ -45,6 +55,13 @@ function syncSidebar() {
   document.body.classList.toggle('mobile-nav-open', mobile.matches && sidebarOpen);
   sidebarButton.setAttribute('aria-expanded', String(mobile.matches ? sidebarOpen : !collapsed));
   document.querySelector('#sidebar').inert = mobile.matches && !sidebarOpen;
+}
+
+function syncTagOptions(input) {
+  const prefix = input?.matches('.tag-input input') && input.value.trimStart().startsWith('#') ? '#' : '';
+  const list = document.querySelector('#workspace-tags');
+  const options = tagCounts(data).map(([tag]) => '<option value="' + html(prefix + tag) + '"></option>').join('');
+  if (list.innerHTML !== options) list.innerHTML = options;
 }
 
 function renderChrome(current, crumbs = []) {
@@ -65,6 +82,10 @@ function renderChrome(current, crumbs = []) {
       '<a href="' + html(href) + '">' + html(name) + '</a>' :
       '<span aria-current="page">' + html(name) + '</span>')).join('');
   if (!data) return;
+  const inboxBadge = document.querySelector('#inbox-count');
+  inboxBadge.textContent = data.inbox.length;
+  document.querySelector('[data-nav="inbox"]').setAttribute('aria-label', 'Inbox, ' + data.inbox.length + ' items');
+  syncTagOptions(document.activeElement);
   const selectedSubject = current.section === 'task' ?
     data.tasks.find(item => item.id === current.id)?.subjectId : current.id;
   subjectNav.innerHTML = '<div class="nav-heading subjects-heading"><span>Subjects</span>' +
@@ -86,10 +107,21 @@ function render() {
   const task = data.tasks.find(item => item.id === current.id);
   let crumbs;
   let content;
+  let split;
+  if (current.section === 'subjects') main.dataset.readingSubject = current.id || '';
   switch (current.section) {
     case 'subjects':
       crumbs = [[subject?.name || 'Subject']];
-      content = subject && subjectPage(data, subject, current.tab, filters);
+      split = current.preview && data.resources.find(item => item.id === current.materialId && item.subjectId === current.id && item.type === 'file');
+      content = subject && subjectPage(data, subject, current.tab, filters, split);
+      break;
+    case 'inbox':
+      crumbs = [['Inbox']];
+      content = inboxPage(data);
+      break;
+    case 'tags':
+      crumbs = current.tag ? [['Tags', '#/tags'], ['#' + current.tag]] : [['Tags']];
+      content = tagsPage(data, current.tag);
       break;
     case 'task': {
       const parent = data.subjects.find(item => item.id === task?.subjectId);
@@ -120,7 +152,7 @@ function render() {
       break;
     case 'dashboard':
       crumbs = [['Dashboard']];
-      content = dashboard(data);
+      content = captureBar(true) + dashboard(data);
       break;
   }
   const title = crumbs.at(-1)[0] + ' · Study Desk';
@@ -129,16 +161,41 @@ function render() {
   const previousChart = main.querySelector('#roadmap-gantt');
   const chartScroll = previousChart?.scrollLeft;
   const previousQuickAdd = main.querySelector('#roadmap-quick-add');
-  const notesDraft = main.dataset.workspaceId === data.workspaceId && main.querySelector('#notes-form[data-dirty]');
+  const sameWorkspace = main.dataset.workspaceId === data.workspaceId;
+  const captureDraft = sameWorkspace ? main.querySelector('#capture-content')?.value : undefined;
+  const tagDrafts = sameWorkspace ? [...main.querySelectorAll('.tag-editor input')].filter(input => input.value) : [];
+  const notesDraft = sameWorkspace && main.querySelector('#notes-form[data-dirty]');
   main.dataset.workspaceId = data.workspaceId;
   const calendarScroll = analytics.captureScroll();
   renderChrome(current, crumbs);
   if (current.section === 'focus') {
+    preview.sync();
     focus.render();
   } else {
     focus.leave();
-    main.innerHTML = content || empty('book-open', 'This item is missing', 'It may have been removed from the workspace.',
+    if (!split) preview.sync();
+    let page = main.querySelector(':scope > #page-content');
+    if (!page) {
+      main.innerHTML = '<div id="page-content"></div>';
+      page = main.firstElementChild;
+    }
+    page.innerHTML = content || empty('book-open', 'This item is missing', 'It may have been removed from the workspace.',
       '<a class="button" href="#/">Go to dashboard</a>');
+    if (split) preview.sync(subject, split);
+  }
+  if (captureDraft) {
+    const capture = main.querySelector('#capture-content');
+    if (capture) {
+      capture.value = captureDraft;
+      capture.form.dataset.dirty = 'true';
+    }
+  }
+  for (const input of tagDrafts) {
+    const replacement = document.getElementById(input.id);
+    if (replacement) {
+      replacement.value = input.value;
+      replacement.form.dataset.dirty = 'true';
+    }
   }
   analytics.restoreScroll(calendarScroll);
   focus.activate(title);
@@ -204,6 +261,20 @@ function save(collection, id, body, message) {
   return mutate(() => request('/' + collection + (id ? '/' + id : ''), {
     method: id ? 'PATCH' : 'POST', body,
   }), message);
+}
+
+function updateTags(form, value, remove = false) {
+  const tag = normalizeTag(value);
+  if (!tag || form.dataset.saving) return;
+  const { collection, tagsFor: id } = form.dataset;
+  const input = form.elements.tag;
+  const original = input.value;
+  form.dataset.saving = 'true';
+  return mutate(() => request('/' + collection + '/' + id + '/tags/' + encodeURIComponent(tag),
+    { method: remove ? 'DELETE' : 'PUT' }), 'Tags saved.', () => {
+    const current = document.getElementById(input.id);
+    if (!remove && current?.value === original) current.value = '';
+  }).finally(() => { delete form.dataset.saving; });
 }
 
 function editSubject(subject) {
@@ -273,13 +344,17 @@ function replaceWorkspace(action) {
   const label = sample ? 'Load sample workspace' : 'Reset workspace';
   openEditor({
     title: label + '?', submit: label, danger: true,
-    content: '<p class="dialog-note full-field">This replaces your subjects, tasks, materials, uploaded files, study history, and settings. It also clears the current timer. Export a backup first to keep a copy.</p>',
+    content: '<p class="dialog-note full-field">This replaces your Inbox, subjects, tasks, materials, uploaded files, study history, and settings. It also clears the current timer. Export a backup first to keep a copy.</p>',
     onSubmit: () => mutate(() => request('/workspace/' + action, { method: 'POST', body: { confirm: true } }),
       sample ? 'Sample workspace loaded.' : 'Workspace reset.', undefined, true),
   });
 }
 
 function focusDestination() {
+  if (route().preview) {
+    (document.querySelector('#split-close') || main).focus();
+    return;
+  }
   const id = route().materialId;
   const link = id && document.getElementById('material-' + id);
   (link || main).focus();
@@ -349,7 +424,7 @@ function syncRoadmapDrawer() {
   if (!task) return drawer.close();
   const subject = data.subjects.find(item => item.id === task.subjectId);
   const items = data.resources.filter(item => item.taskId === task.id);
-  const markup = materialList(items, data, subject, task);
+  const markup = tagEditor(task, 'tasks', '-drawer') + materialList(items, data, subject, task, { drawer: true });
   if (markup === drawerMaterialMarkup) return;
   drawer.querySelector('#roadmap-materials').innerHTML = markup;
   drawerMaterialMarkup = markup;
@@ -385,6 +460,7 @@ function moveRoadmapTask(id, { offset, anchor, after }) {
 const actions = {
   ...focus.actions,
   ...analytics.actions,
+  ...inboxActions,
   reload: load,
   sidebar: () => {
     if (mobile.matches) {
@@ -418,6 +494,15 @@ const actions = {
     editMaterial(resource.subjectId, resource.taskId, resource);
   },
   'delete-resource': id => confirmDelete('resources', data.resources.find(item => item.id === id)),
+  'remove-tag': (tag, target) => updateTags(target.form, tag, true),
+  'cycle-reading': (id, button) => {
+    button.disabled = true;
+    return mutate(() => {
+      const item = data.resources.find(resource => resource.id === id);
+      const index = readingStatuses.indexOf(item.readingStatus);
+      return request('/resources/' + id, { method: 'PATCH', body: { readingStatus: readingStatuses[(index + 1) % readingStatuses.length] } });
+    }, 'Reading status saved.').finally(() => { button.disabled = false; });
+  },
   'clear-filters': () => {
     Object.assign(filters, { search: '', status: '', priority: '' });
     render();
@@ -440,6 +525,12 @@ window.addEventListener('hashchange', () => {
   roadmap.adding = false;
   if (drawer.open) drawer.close();
   Object.assign(filters, { search: '', status: '', priority: '' });
+  const current = route();
+  const targetMaterial = current.materialId && data?.resources.find(item => item.id === current.materialId);
+  if (main.dataset.readingSubject !== current.id || (targetMaterial && targetMaterial.readingStatus !== filters.readingStatus)) {
+    filters.readingStatus = '';
+  }
+  main.dataset.readingSubject = current.section === 'subjects' ? current.id : '';
   render();
   window.scrollTo(0, 0);
   focusDestination();
@@ -480,12 +571,17 @@ document.addEventListener('keydown', event => {
 
 document.addEventListener('input', event => {
   if (event.target.form) event.target.form.dataset.dirty = 'true';
+  if (event.target.matches('.tag-input input')) syncTagOptions(event.target);
   focus.input(event.target);
   if (event.target.id === 'task-search') {
     filters.search = event.target.value;
     filterTasks();
   }
   if (event.target.id === 'roadmap-task-notes') drawer.querySelector('.roadmap-notes-feedback').textContent = '';
+});
+
+document.addEventListener('focusin', event => {
+  if (event.target.matches('.tag-input input')) syncTagOptions(event.target);
 });
 
 document.addEventListener('change', async event => {
@@ -500,6 +596,10 @@ document.addEventListener('change', async event => {
     }
   }
   if (target.id === 'roadmap-subject') setRoadmapView('subjectId', target.value);
+  if (target.id === 'reading-filter') {
+    filters.readingStatus = target.value;
+    render();
+  }
   if (target.id === 'task-status' || target.id === 'task-priority') {
     filters[target.id.replace('task-', '')] = target.value;
     filterTasks();
@@ -625,6 +725,15 @@ async function saveRoadmapNotes(form) {
 }
 
 document.addEventListener('submit', async event => {
+  if (event.target.matches('.tag-editor')) {
+    event.preventDefault();
+    try {
+      await updateTags(event.target, event.target.elements.tag.value);
+    } catch (error) {
+      notify(error.message, true);
+    }
+    return;
+  }
   if (event.target.id === 'roadmap-quick-add' || event.target.id === 'roadmap-notes') {
     event.preventDefault();
     return event.target.id === 'roadmap-quick-add' ? addRoadmapTask(event.target) : saveRoadmapNotes(event.target);

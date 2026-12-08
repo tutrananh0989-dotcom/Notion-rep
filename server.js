@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sequenceTasks } from './public/js/roadmap-order.js';
 import { methods, youtubeId } from './public/js/study.js';
+import { capturedUrl, fileKind, maxTagLength, normalizeTag, readingStatuses } from './public/js/knowledge.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(root, process.env.STUDY_DESK_DATA_DIR || 'data');
@@ -118,7 +119,17 @@ function taskFields(data, workspace) {
     deadline,
     estimatedMinutes,
     notes: string(data.notes, 'Notes', 100000),
+    tags: tagFields(data.tags),
   };
+}
+
+function tagFields(value = []) {
+  if (!Array.isArray(value) || value.some(tag => typeof tag !== 'string')) invalid('Tags must be a list of text values.');
+  const tags = [...new Set(value.map(normalizeTag).filter(Boolean))];
+  if (tags.length > 30 || tags.some(tag => tag.length > maxTagLength || /[\u0000-\u001f\u007f]/.test(tag))) {
+    invalid('Use up to 30 tags with at most ' + maxTagLength + ' characters each.');
+  }
+  return tags;
 }
 
 function linkUrl(value) {
@@ -136,6 +147,14 @@ function linkUrl(value) {
   return url.href;
 }
 
+function inboxFields(data, type) {
+  const content = string(data.content, 'Content', 100000).trim();
+  if (type === 'file') return { type, content };
+  const url = type === 'link' ? linkUrl(data.url || capturedUrl(content)) : '';
+  if (!content && !url) invalid('Enter a note or paste a URL.');
+  return url ? { type, content: content || url, url } : { type, content };
+}
+
 function resourceFields(data, workspace, type) {
   const taskId = data.taskId == null || data.taskId === '' ? null : identifier(data.taskId, 'task');
   const task = taskId && workspace.tasks.find(item => item.id === taskId);
@@ -149,6 +168,8 @@ function resourceFields(data, workspace, type) {
     taskId,
     title: string(data.title, 'Title', 255, true).trim(),
     category: string(data.category, 'Category', 60).trim(),
+    tags: tagFields(data.tags),
+    readingStatus: choice(data.readingStatus ?? readingStatuses[0], readingStatuses, 'reading status'),
   };
   if (type === 'link') fields.url = linkUrl(data.url);
   return fields;
@@ -203,7 +224,7 @@ function fileName(value) {
 
 function emptyWorkspace() {
   return {
-    version, workspaceId: randomUUID(), subjects: [], tasks: [], resources: [], settings: defaultSettings(),
+    version, workspaceId: randomUUID(), subjects: [], tasks: [], resources: [], inbox: [], settings: defaultSettings(),
     roadmapOrder: [], focus: defaultFocus(), studySessions: [], retiredStudyTargets: [],
   };
 }
@@ -236,6 +257,7 @@ function starterWorkspace(sample = false) {
   ].map(([subject, title, status, priority, offset, estimatedMinutes]) => ({
     id: randomUUID(), subjectId: subjects[subject].id, title, status, priority,
     startDate: sample ? date(offset - 3) : '', deadline: date(offset), estimatedMinutes, notes: '', createdAt,
+    tags: sample ? [['exam'], ['reference'], ['writing']][subject] : [],
   }));
   const result = { ...emptyWorkspace(), subjects, tasks };
   if (sample) {
@@ -247,8 +269,13 @@ function starterWorkspace(sample = false) {
     result.resources = readings.map(([title, url, category, notes], index) => {
       subjects[index].notes = notes;
       tasks[index].notes = notes;
-      return newRecord({ subjectId: subjects[index].id, taskId: tasks[index].id, type: 'link', title, url, category });
+      return newRecord({ subjectId: subjects[index].id, taskId: tasks[index].id, type: 'link', title, url, category,
+        tags: index === 0 ? ['exam', 'reference'] : ['reference'], readingStatus: readingStatuses[index] });
     });
+    result.inbox = [
+      newRecord({ type: 'note', content: 'Summarize the mistakes from the last practice quiz.' }),
+      newRecord({ type: 'link', content: 'OpenStax writing guide', url: 'https://openstax.org/details/books/writing-guide' }),
+    ];
     result.studySessions = Array.from({ length: 30 }, (_, index) => {
       const day = date(index - 29);
       const subject = subjects[index % subjects.length];
@@ -307,11 +334,16 @@ try {
   workspace = starterWorkspace();
   await writeWorkspace(workspace);
 }
-if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus == null || workspace.studySessions == null) {
+if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus == null || workspace.studySessions == null ||
+  workspace.inbox == null || [...workspace.tasks, ...workspace.resources].some(item => item.tags == null) ||
+  workspace.resources.some(item => item.readingStatus == null)) {
   workspace.workspaceId ??= randomUUID();
   workspace.roadmapOrder ??= [];
   workspace.focus ??= defaultFocus();
   workspace.studySessions ??= [];
+  workspace.inbox ??= [];
+  for (const item of [...workspace.tasks, ...workspace.resources]) item.tags ??= [];
+  for (const item of workspace.resources) item.readingStatus ??= readingStatuses[0];
   await writeWorkspace(workspace);
 }
 
@@ -335,13 +367,19 @@ function update(operation) {
       await Promise.all(addedFiles.map(removeFile));
       throw error;
     }
-    const keep = new Set(draft.resources.map(resource => resource.storageName));
-    const removed = workspace.resources.filter(resource =>
-      resource.type === 'file' && !keep.has(resource.storageName));
+    const keep = new Set(storedFiles(draft).map(file => file.storageName));
+    const removed = storedFiles(workspace).filter(file => !keep.has(file.storageName));
     workspace = draft;
-    await Promise.all(removed.map(resource => removeFile(uploadPath(resource.storageName))));
+    await Promise.all(removed.map(file => removeFile(uploadPath(file.storageName))));
     return result;
   });
+}
+
+function storedFiles(data) {
+  return [
+    ...data.resources.filter(item => item.type === 'file'),
+    ...data.inbox.filter(item => item.type === 'file').map(item => item.fileMeta),
+  ];
 }
 
 function uploadPath(storageName) {
@@ -368,7 +406,13 @@ function publicResource(resource) {
 
 function publicWorkspace(data) {
   const { retiredStudyTargets, ...fields } = data;
-  return { ...fields, resources: data.resources.map(publicResource) };
+  return { ...fields, resources: data.resources.map(publicResource), inbox: data.inbox.map(publicInboxItem) };
+}
+
+function publicInboxItem(item) {
+  if (item.type !== 'file') return item;
+  const { storageName, ...fileMeta } = item.fileMeta;
+  return { ...item, fileMeta, fileUrl: '/api/inbox/' + item.id + '/file' };
 }
 
 // Keep only IDs so a timer can finish after its task moves or its subject is deleted.
@@ -430,7 +474,22 @@ app.get('/api/workspace', (_req, res) => res.json(publicWorkspace(workspace)));
 app.post('/api/workspace/:action', async (req, res) => {
   const action = choice(req.params.action, ['sample', 'reset'], 'workspace action');
   if (object(req.body).confirm !== true) invalid('Confirm the workspace replacement.');
-  const result = await update(draft => Object.assign(draft, action === 'sample' ? starterWorkspace(true) : emptyWorkspace()));
+  const result = await update(async (draft, addedFiles) => {
+    if (action === 'reset') return Object.assign(draft, emptyWorkspace());
+    const sample = starterWorkspace(true);
+    const content = '# Graph traversal practice\n\nCompare the order in which each algorithm visits the nodes.\n\n' +
+      '- Sketch a graph with six nodes.\n- Trace breadth-first search from two different starting points.\n- Repeat with depth-first search.\n';
+    const storageName = randomUUID();
+    const file = uploadPath(storageName);
+    addedFiles.push(file);
+    await writeFile(file, content, { flag: 'wx', mode: 0o600, flush: true });
+    sample.resources.push(newRecord({
+      subjectId: sample.subjects[0].id, taskId: sample.tasks[3].id, type: 'file', title: 'Graph traversal worksheet',
+      originalName: 'graph-traversal.md', storageName, size: Buffer.byteLength(content), category: 'Practice',
+      tags: ['exam', 'reference'], readingStatus: 'In Progress',
+    }));
+    return Object.assign(draft, sample);
+  });
   res.json(publicWorkspace(result));
 });
 
@@ -531,6 +590,14 @@ app.patch('/api/roadmap/order', async (req, res) => {
   res.json({ roadmapOrder: order });
 });
 
+function addTask(draft, task) {
+  if (draft.roadmapOrder.length) {
+    draft.roadmapOrder = sequenceTasks(draft.tasks, draft.roadmapOrder).map(item => item.id);
+    draft.roadmapOrder.push(task.id);
+  }
+  draft.tasks.push(task);
+}
+
 for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]]) {
   const base = '/api/' + name;
   app.get(base, (req, res) => {
@@ -543,11 +610,8 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
   app.post(base, async (req, res) => {
     const item = await update(draft => {
       const record = newRecord(fields(object(req.body), draft));
-      if (name === 'tasks' && draft.roadmapOrder.length) {
-        draft.roadmapOrder = sequenceTasks(draft.tasks, draft.roadmapOrder).map(task => task.id);
-        draft.roadmapOrder.push(record.id);
-      }
-      draft[name].push(record);
+      if (name === 'tasks') addTask(draft, record);
+      else draft.subjects.push(record);
       return record;
     });
     res.status(201).json(item);
@@ -555,7 +619,9 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
   const edit = async (req, res) => {
     const item = await update(draft => {
       const record = find(draft[name], req.params.id);
-      const changes = fields({ ...(req.method === 'PATCH' ? record : {}), ...object(req.body) }, draft);
+      const body = object(req.body);
+      if (body.workspaceId != null && body.workspaceId !== draft.workspaceId) throw new RequestError(409, 'The workspace has been replaced.');
+      const changes = fields({ ...(req.method === 'PATCH' ? record : {}), ...body }, draft);
       if (name === 'tasks' && changes.subjectId !== record.subjectId) retireStudyTarget(draft, record.subjectId, record.id);
       Object.assign(record, changes);
       if (name === 'tasks') {
@@ -595,7 +661,7 @@ const upload = multer({
     destination: uploadDir,
     filename: (_req, _file, callback) => callback(null, randomUUID()),
   }),
-  limits: { fileSize: maxFileSize, files: 1, fields: 6, fieldSize: 2048 },
+  limits: { fileSize: maxFileSize, files: 1, fields: 8, fieldSize: 512 * 1024 },
   defParamCharset: 'utf8',
 });
 
@@ -609,28 +675,92 @@ app.get('/api/resources', (req, res) => {
 });
 app.get('/api/resources/:id', (req, res) => res.json(publicResource(find(workspace.resources, req.params.id))));
 const uploadFile = upload.single('file');
-app.post('/api/resources', (req, res, next) => {
+function parseUpload(req, res, next) {
   uploadFile(req, res, error => {
     if (error && !(error instanceof multer.MulterError) && /boundary|unexpected end of (form|file)|malformed part header/i.test(error.message)) {
       return next(new RequestError(400, 'The upload form is incomplete.'));
     }
     next(error);
   });
-}, async (req, res) => {
+}
+
+async function uploadedFile(file, addedFiles) {
+  if (!file) return;
+  addedFiles.push(file.path);
+  const originalName = fileName(file.originalname);
+  await syncFile(file.path);
+  return { originalName, storageName: file.filename, size: file.size };
+}
+
+app.post('/api/resources', parseUpload, async (req, res) => {
   const file = req.file;
   const item = await update(async (draft, addedFiles) => {
-    if (file) addedFiles.push(file.path);
+    const metadata = await uploadedFile(file, addedFiles);
     const data = object(req.body);
     const type = file ? 'file' : 'link';
     if (data.type && data.type !== type) invalid(file ? 'Choose File for an upload.' : 'Choose a file to upload.');
-    const originalName = file && fileName(file.originalname);
-    const fields = resourceFields({ ...data, title: data.title || originalName }, draft, type);
-    if (file) await syncFile(file.path);
-    const resource = newRecord(file ? { ...fields, originalName, storageName: file.filename, size: file.size } : fields);
+    const tags = typeof data.tags === 'string' && req.is('multipart/form-data') ? data.tags.split(',') : data.tags;
+    const fields = resourceFields({ ...data, tags, title: data.title || metadata?.originalName }, draft, type);
+    const resource = newRecord({ ...fields, ...metadata });
     draft.resources.push(resource);
     return resource;
   });
   res.status(201).json(publicResource(item));
+});
+
+app.get('/api/inbox', (_req, res) => res.json(workspace.inbox.map(publicInboxItem)));
+app.get('/api/inbox/:id', (req, res) => res.json(publicInboxItem(find(workspace.inbox, req.params.id))));
+app.post('/api/inbox', parseUpload, async (req, res) => {
+  const item = await update(async (draft, addedFiles) => {
+    const fileMeta = await uploadedFile(req.file, addedFiles);
+    const body = object(req.body);
+    const detected = typeof body.content === 'string' && capturedUrl(body.content);
+    const type = fileMeta ? 'file' : body.type ?? (body.url || detected ? 'link' : 'note');
+    choice(type, fileMeta ? ['file'] : ['note', 'link'], 'Inbox type');
+    const fields = inboxFields({ ...body, content: body.content || fileMeta?.originalName }, type);
+    const record = newRecord(fileMeta ? { ...fields, fileMeta } : fields);
+    draft.inbox.push(record);
+    return record;
+  });
+  res.status(201).json(publicInboxItem(item));
+});
+app.delete('/api/inbox/:id', async (req, res) => {
+  await update(draft => {
+    const item = find(draft.inbox, req.params.id);
+    draft.inbox.splice(draft.inbox.indexOf(item), 1);
+  });
+  res.sendStatus(204);
+});
+
+app.post('/api/inbox/:id/move', async (req, res) => {
+  const result = await update(draft => {
+    const item = find(draft.inbox, req.params.id);
+    const data = object(req.body);
+    const subject = find(draft.subjects, data.subjectId);
+    const type = choice(data.type, item.type === 'file' ? ['task', 'file'] : ['task', 'link', 'note'], 'destination type');
+    let record;
+    if (type === 'note') {
+      const content = item.url && item.url !== item.content ? item.content + '\n' + item.url : item.content;
+      subject.notes = string([subject.notes, content].filter(Boolean).join('\n\n'), 'Subject notes', 100000);
+      record = subject;
+    } else if (type === 'task') {
+      record = newRecord(taskFields({ subjectId: subject.id, title: data.title, deadline: data.deadline,
+        priority: data.priority, notes: [item.content, item.url !== item.content && item.url].filter(Boolean).join('\n') }, draft));
+      addTask(draft, record);
+    }
+    if (type === 'link' || item.type === 'file') {
+      const resource = newRecord({
+        ...resourceFields({ subjectId: subject.id, taskId: type === 'task' ? record.id : null,
+          title: type === 'task' ? item.fileMeta.originalName : data.title, url: data.url ?? item.url }, draft, item.type === 'file' ? 'file' : 'link'),
+        ...item.fileMeta,
+      });
+      draft.resources.push(resource);
+      record ??= publicResource(resource);
+    }
+    draft.inbox.splice(draft.inbox.indexOf(item), 1);
+    return { type, record };
+  });
+  res.json(result);
 });
 const editResource = async (req, res) => {
   const item = await update(draft => {
@@ -652,6 +782,21 @@ app.route('/api/resources/:id').patch(editResource).put(editResource).delete(asy
   res.sendStatus(204);
 });
 
+for (const collection of ['tasks', 'resources']) {
+  const updateTag = async (req, res) => {
+    const [tag] = tagFields([req.params.tag]);
+    if (!tag) invalid('Enter a tag.');
+    const tags = await update(draft => {
+      const item = find(draft[collection], req.params.id);
+      const next = req.method === 'DELETE' ? item.tags.filter(value => value !== tag) : [...item.tags, tag];
+      item.tags = tagFields(next);
+      return item.tags;
+    });
+    res.json({ tags });
+  };
+  app.route('/api/' + collection + '/:id/tags/:tag').put(updateTag).delete(updateTag);
+}
+
 async function previewType(file, name) {
   const handle = await open(file, 'r');
   const bytes = Buffer.alloc(12);
@@ -669,17 +814,37 @@ async function previewType(file, name) {
   return null;
 }
 
-app.get('/api/resources/:id/file', async (req, res, next) => {
-  const resource = find(workspace.resources, req.params.id);
-  if (resource.type !== 'file') throw new RequestError(404, 'This material has no uploaded file.');
-  const file = uploadPath(resource.storageName);
-  await regularFile(file);
-  const inlineType = req.query.download === '1' ? null : await previewType(file, resource.originalName);
-  res.set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
-  res.attachment(resource.originalName);
+app.get('/api/resources/:id/file', (req, res, next) => {
+  const item = find(workspace.resources, req.params.id);
+  if (item.type !== 'file') throw new RequestError(404, 'This material has no uploaded file.');
+  return sendStoredFile(req, res, next, item);
+});
+app.get('/api/inbox/:id/file', (req, res, next) => {
+  const item = find(workspace.inbox, req.params.id);
+  if (item.type !== 'file') throw new RequestError(404, 'This Inbox entry has no uploaded file.');
+  return sendStoredFile(req, res, next, item.fileMeta);
+});
+
+async function sendStoredFile(req, res, next, metadata) {
+  const file = uploadPath(metadata.storageName);
+  const details = await regularFile(file);
+  const preview = req.query.download !== '1' && req.query.preview === '1';
+  const kind = fileKind(metadata.originalName);
+  let inlineType = req.query.download === '1' ? null : await previewType(file, metadata.originalName);
+  if (preview && (kind === 'text' || kind === 'markdown')) {
+    if (details.size > 1024 * 1024) throw new RequestError(413, 'Text preview supports files up to 1 MB.');
+    inlineType = 'text/plain; charset=utf-8';
+  }
+  if (preview && path.extname(metadata.originalName).toLowerCase() === '.svg') inlineType = 'image/svg+xml';
+  if (preview && !inlineType) invalid('This file does not have a supported preview.');
+  const embedPdf = preview && inlineType === 'application/pdf';
+  if (embedPdf) res.set('X-Frame-Options', 'SAMEORIGIN');
+  res.set('Content-Security-Policy', embedPdf ? "default-src 'none'; frame-ancestors 'self'" :
+    "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+  res.attachment(metadata.originalName);
   if (inlineType) res.set('Content-Disposition', res.get('Content-Disposition').replace(/^attachment/, 'inline'));
   res.setHeader('Content-Type', inlineType || 'application/octet-stream');
-  res.sendFile(resource.storageName, { root: uploadDir, cacheControl: false }, error => {
+  res.sendFile(metadata.storageName, { root: uploadDir, cacheControl: false }, error => {
     if (!error || error.code === 'ECONNABORTED') return;
     if (!res.headersSent) {
       res.removeHeader('Content-Disposition');
@@ -687,7 +852,7 @@ app.get('/api/resources/:id/file', async (req, res, next) => {
     }
     next(error);
   });
-});
+}
 
 app.get('/api/settings', (_req, res) => res.json(workspace.settings));
 const editSettings = async (req, res) => {
@@ -706,22 +871,21 @@ app.route('/api/settings').post(editSettings).patch(editSettings).put(editSettin
 app.get('/api/export', async (_req, res) => {
   const backup = await queue(async () => {
     let total = 0;
-    const resources = [];
-    for (const item of workspace.resources) {
-      if (item.type === 'link') {
-        resources.push(item);
-        continue;
-      }
-      const file = uploadPath(item.storageName);
+    async function exportFile(metadata) {
+      const file = uploadPath(metadata.storageName);
       total += (await regularFile(file)).size;
       if (total > maxBackupFiles) {
         throw new RequestError(413, 'This workspace exceeds the 96 MB upload limit for JSON backups. Copy the data folder to create a backup.');
       }
-      const { storageName, ...metadata } = item;
-      resources.push({ ...metadata, fileData: (await readFile(file)).toString('base64') });
+      const { storageName, ...fields } = metadata;
+      return { ...fields, fileData: (await readFile(file)).toString('base64') };
     }
+    const resources = [];
+    for (const item of workspace.resources) resources.push(item.type === 'file' ? await exportFile(item) : item);
+    const inbox = [];
+    for (const item of workspace.inbox) inbox.push(item.type === 'file' ? { ...item, fileMeta: await exportFile(item.fileMeta) } : item);
     const { retiredStudyTargets, ...fields } = workspace;
-    return { ...fields, resources };
+    return { ...fields, resources, inbox };
   });
   res.attachment('study-desk-backup.json').json(backup);
 });
@@ -760,32 +924,43 @@ async function restoreWorkspace(input, draft, addedFiles) {
   };
   restored.studySessions = uniqueRecords(input.studySessions ?? [], 'Study sessions', sessionFields);
   const fileSources = new Map();
+  function restoreFile(source) {
+    const metadata = { originalName: fileName(source.originalName), storageName: randomUUID() };
+    fileSources.set(metadata.storageName, source);
+    return metadata;
+  }
   restored.resources = importRecords(input.resources, 'Resources', item => {
     const type = choice(item.type, ['link', 'file'], 'resource type');
     const fields = resourceFields(item, restored, type);
     if (type === 'link') return fields;
-    fileSources.set(item.id, item);
-    return { ...fields, originalName: fileName(item.originalName), storageName: randomUUID() };
+    const metadata = restoreFile(item);
+    return Object.assign(metadata, fields);
+  });
+  restored.inbox = importRecords(input.inbox ?? [], 'Inbox', item => {
+    const type = choice(item.type, ['note', 'link', 'file'], 'Inbox type');
+    const fields = inboxFields(item, type);
+    if (type === 'file') fields.fileMeta = restoreFile(object(item.fileMeta));
+    return fields;
   });
   let total = 0;
-  for (const record of restored.resources.filter(item => item.type === 'file')) {
-    const source = fileSources.get(record.id);
-    const destination = uploadPath(record.storageName);
+  for (const metadata of storedFiles(restored)) {
+    const source = fileSources.get(metadata.storageName);
+    const destination = uploadPath(metadata.storageName);
     let bytes;
     let original;
     if (typeof source.fileData === 'string') {
       bytes = Buffer.from(source.fileData, 'base64');
       if (bytes.length > maxFileSize || bytes.toString('base64') !== source.fileData) {
-        invalid('Invalid attachment data for ' + record.title + '.');
+        invalid('Invalid attachment data for ' + metadata.originalName + '.');
       }
-      record.size = bytes.length;
+      metadata.size = bytes.length;
     } else {
       // A copy of workspace.json can also be imported when its uploads exist locally.
       original = uploadPath(source.storageName);
-      record.size = (await regularFile(original)).size;
-      if (record.size > maxFileSize) invalid('Attachment exceeds 25 MB.');
+      metadata.size = (await regularFile(original)).size;
+      if (metadata.size > maxFileSize) invalid('Attachment exceeds 25 MB.');
     }
-    total += record.size;
+    total += metadata.size;
     if (total > maxBackupFiles) throw new RequestError(413, 'JSON backups support up to 96 MB of uploaded files.');
     addedFiles.push(destination);
     if (bytes) {

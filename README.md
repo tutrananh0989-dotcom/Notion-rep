@@ -8,7 +8,15 @@ Press **Ctrl+K** on Windows or Linux, **Cmd+K** on Mac, or select the search but
 
 Choose **Start a quick Focus session** for a 25-minute Pomodoro. From a task, the timer uses that task and subject. From a subject, it uses that subject. Elsewhere, the command shows the first subject in your workspace. If a timer is already running or paused, the command returns to it. In an empty workspace it opens the subject form.
 
-In **Settings → Workspace data**, choose **Load Sample Workspace** for three subjects with notes, dated tasks, readings, and study sessions on each of the past 30 days including today. **Reset Workspace** starts with empty subjects, tasks, materials, and study history, plus the default preferences, playlist, and quotes. Both actions ask for confirmation and replace uploaded files and the current timer. Export first to keep a copy.
+In **Settings → Workspace data**, choose **Load Sample Workspace** for three subjects with notes, dated tasks, an example Inbox, tagged readings and a Markdown worksheet, and study sessions on each of the past 30 days including today. **Reset Workspace** clears subjects, tasks, materials, the Inbox, and study history, then restores default preferences, playlist, and quotes. Both actions ask for confirmation and replace uploaded files and the current timer. Export first to keep a copy.
+
+## Inbox, previews, and tags
+
+Use **Quick Inbox** on the Dashboard or open **Inbox** from the sidebar. Type a thought, paste a standalone web URL, or drop a file on the capture bar. **Move to Subject** can turn text or links into a task, saved link, or appended subject note. An uploaded file can become a subject material or an attachment on a new task.
+
+Choose **Preview** on a file to open it alongside the subject's notes. Use the width button to switch between 50/50 and 65/35, and use the zoom controls on images. PDFs use the browser's built-in viewer. Text and Markdown previews support files up to 1 MB. Other formats show the filename, size, and a download link. Subject notes save while you type and show **Saved** when the write completes.
+
+Add or remove tags from task and material rows that show an **Add tag** field. Type an existing tag to see suggestions. The **Tags** view lists counts and groups matching tasks, links, and files across subjects. Click a material's reading badge to cycle through **To Read**, **In Progress**, and **Reviewed**. The subject's **Materials** tab shows a reading status filter and the total reviewed count.
 
 ## Roadmap
 
@@ -39,13 +47,17 @@ Open http://127.0.0.1:3000. Use Ctrl+C to stop the server. Run `npm run check` f
 
 The first launch creates `data/workspace.json` with sample subjects and tasks. Uploads go to `data/uploads/`. The server listens on the loopback interface. The interface also works offline with its local styles and icon fallback.
 
-**Portable backup.** In Settings, choose **Export JSON** and keep the downloaded file outside the project. To restore it, choose **Import JSON**, select the backup, and confirm **Restore workspace**. The backup includes subjects, tasks, materials and their file bytes, roadmap order, saved settings, and completed study sessions. A running or paused timer lives in the browser tab. Finish a session before backing up if you want it in your history.
+**Portable backup.** In Settings, choose **Export JSON** and keep the downloaded file outside the project. To restore it, choose **Import JSON**, select the backup, and confirm **Restore workspace**. The backup includes the Inbox, subjects, tasks, materials and uploaded files, tags, reading statuses, roadmap order, saved settings, and completed study sessions. A running or paused timer lives in the browser tab. Finish a session before backing up if you want it in your history.
 
 **Folder backup.** Stop the server with Ctrl+C and copy the entire `data/` folder to a dated backup folder. Keep `workspace.json` and `uploads/` together. To restore, stop the server, move the current data folder aside, copy the backed-up folder into its place, and run `npm start`. Open a subject and one of its uploaded materials to check the restore. If you set `STUDY_DESK_DATA_DIR`, use that directory in place of `data/`. Use a folder backup when uploads exceed the 96 MB combined JSON backup limit. Each upload supports up to 25 MB.
 
 ## API
 
 `/api/workspace` returns the current workspace. `/api/subjects`, `/api/tasks`, and `/api/resources` support list and create with `GET` and `POST`. Their `/:id` routes support `GET`, `PATCH`, `PUT`, and `DELETE`. Send a JSON body for links or multipart form data with a `file` field for uploads. Retrieve an uploaded file at `/api/resources/:id/file` and add `?download=1` to force download.
+
+`GET /api/inbox` lists captures. `POST /api/inbox` accepts JSON with `content` and an optional link `url`, or multipart form data with a `file` field. Use `GET` or `DELETE /api/inbox/:id` for an entry and `GET /api/inbox/:id/file` for its upload. `POST /api/inbox/:id/move` takes a `subjectId` and destination `type` (`task`, `link`, `note`, or `file`). Include `title` for tasks, links, and subject files, `url` for saved links when the capture lacks a URL, and optional `deadline` and `priority` for tasks.
+
+Use `PATCH /api/tasks/:id` and `PATCH /api/resources/:id` to replace an item's `tags` array. Use `PUT` or `DELETE` on either item's `/tags/:tag` subroute to add or remove a single tag. Resources also accept `readingStatus`. Use `PATCH /api/subjects/:id` with `notes` to save the split pane's editor. Add `?preview=1` to a file URL to request a supported inline format.
 
 `PATCH /api/roadmap/order` takes a JSON object with a `roadmapOrder` array of two or more task IDs. It reorders the supplied IDs within their existing slots and returns the full saved order.
 

@@ -2,6 +2,8 @@ import {
   action, dateKey, dueLabel, empty, formatDay, html, icon, iconAction, option, priorities,
   priorityBadge, sizeLabel, statusBadge, statuses, subjectMark, subjectUrl,
 } from './ui.js';
+import { readingStatuses } from './knowledge.js';
+import { materialUrl, parentSubject, readingBadge, tagCounts, tagEditor, tagLinks } from './knowledge-ui.js';
 
 const upcomingDeadline = task => task.status !== 'Done' && task.deadline >= dateKey();
 const soon = task => upcomingDeadline(task) && task.deadline <= dateKey(6);
@@ -120,8 +122,8 @@ export function allTasks(data, filters) {
         action('New subject', 'new-subject', { glyph: 'plus', style: 'primary' })));
 }
 
-export function materialList(items, data, subject, task) {
-  const entries = items.map(item => {
+function materialRows(items, data, { task, tagView = false, suffix = '' } = {}) {
+  return items.map(item => {
     const isFile = item.type === 'file';
     const attachedTask = item.taskId && !task && data.tasks.find(entry => entry.id === item.taskId);
     const meta = isFile ? [item.originalName === item.title ? '' : item.originalName,
@@ -129,27 +131,40 @@ export function materialList(items, data, subject, task) {
       : [new URL(item.url).hostname];
     if (attachedTask) meta.push(attachedTask.title);
     const href = isFile ? item.fileUrl : item.url;
+    const titleLink = tagView ? materialUrl(item, isFile) : href;
     return '<li class="material-row"><span class="material-icon tone-' + (isFile ? 'sage' : 'lavender') + '">' +
-      icon(isFile ? 'file-text' : 'link-2') + '</span><div class="material-copy"><a id="material-' + html(item.id) + '" href="' + html(href) +
-      '" target="_blank" rel="noopener noreferrer">' + html(item.title) + '</a><p>' +
-      meta.filter(Boolean).map(html).join(' · ') + '</p></div>' +
+      icon(isFile ? 'file-text' : 'link-2') + '</span><div class="material-copy"><a id="material-' + html(item.id) + '" href="' + html(titleLink) +
+      '"' + (tagView ? '' : ' target="_blank" rel="noopener noreferrer"') + '>' + html(item.title) + '</a><p>' +
+      meta.filter(Boolean).map(html).join(' · ') + '</p>' +
+      (tagView ? parentSubject(data.subjects.find(subject => subject.id === item.subjectId)) : '') +
+      tagEditor(item, 'resources', suffix) + '</div>' + readingBadge(item) +
       (item.category ? '<span class="badge category-badge">' + html(item.category) + '</span>' : '') +
       '<div class="material-actions"><a class="icon-button" href="' + html(href) +
       '" target="_blank" rel="noopener noreferrer" title="Open material" aria-label="Open material">' + icon('external-link') + '</a>' +
-      (isFile ? '<a class="icon-button" href="' + html(href) + '?download=1" title="Download file" aria-label="Download file">' +
+      (isFile ? '<a class="button material-preview" href="' + materialUrl(item, true) + '">Preview</a>' +
+        '<a class="icon-button" href="' + html(href) + '?download=1" title="Download file" aria-label="Download file">' +
         icon('download') + '</a>' : '') +
       iconAction('Edit material', 'edit-resource', 'pencil', item.id) +
       iconAction('Delete material', 'delete-resource', 'trash-2', item.id) + '</div></li>';
   }).join('');
+}
+
+export function materialList(items, data, subject, task, { status, drawer = false } = {}) {
+  const filtered = status ? items.filter(item => item.readingStatus === status) : items;
+  const entries = materialRows(filtered, data, { task, suffix: drawer ? '-drawer' : '' });
   const add = action('Add material', task ? 'new-task-resource' : 'new-resource', {
     glyph: 'plus', style: 'primary', id: task?.id || subject.id,
   });
   return '<section class="detail-section"><div class="section-heading"><h2>' + (task ? 'Attachments' : 'Study materials') +
-    '</h2>' + add + '</div>' + (entries ? '<ul class="material-list">' + entries + '</ul>' :
-      empty('paperclip', 'No materials yet', 'Add a web link or upload a file.')) + '</section>';
+    '</h2>' + add + '</div>' + (status !== undefined ? '<div class="reading-tools"><label for="reading-filter">Reading status</label>' +
+      '<select id="reading-filter">' + option('', 'All', status) + readingStatuses.map(value => option(value, value, status)).join('') +
+      '</select><span>' + items.filter(item => item.readingStatus === 'Reviewed').length + ' / ' + items.length + ' reviewed</span></div>' : '') +
+    (entries ? '<ul class="material-list">' + entries + '</ul>' :
+      items.length ? empty('paperclip', 'No materials in this status', 'Choose another reading status to see more materials.') :
+        empty('paperclip', 'No materials yet', 'Add a web link or upload a file.')) + '</section>';
 }
 
-export function subjectPage(data, subject, tab, filters) {
+export function subjectPage(data, subject, tab, filters, split) {
   const nav = ['Tasks', 'Notes', 'Materials'].map(label => {
     const key = label.toLowerCase();
     const glyph = { tasks: 'list-todo', notes: 'notebook-pen', materials: 'paperclip' }[key];
@@ -165,9 +180,10 @@ export function subjectPage(data, subject, tab, filters) {
       'placeholder="Write your notes here. Plain text and Markdown are welcome.">' + html(subject.notes) +
       '</textarea><div class="flex items-center justify-end notes-actions"><button class="button primary" type="submit">' +
       icon('check') + ' Save notes</button></div></form>',
-    materials: () => materialList(data.resources.filter(item => item.subjectId === subject.id), data, subject),
+    materials: () => materialList(data.resources.filter(item => item.subjectId === subject.id), data, subject, undefined,
+      { status: filters.readingStatus }),
   };
-  return heading + '<nav class="tabs" aria-label="Subject views">' + nav + '</nav>' + content[tab]();
+  return heading + '<nav class="tabs" aria-label="Subject views">' + nav + '</nav>' + (split ? '' : content[tab]());
 }
 
 export function taskPage(data, task) {
@@ -179,8 +195,31 @@ export function taskPage(data, task) {
     detail('Status', statusBadge(task.status)) + detail('Priority', priorityBadge(task.priority)) +
     detail('Start date', html(formatDay(task.startDate))) + detail('Deadline', html(formatDay(task.deadline))) +
     detail('Estimated time', task.estimatedMinutes === null ? '—' : task.estimatedMinutes + ' min') +
-    '</dl><div class="task-notes"><h2>Notes</h2><p>' + html(task.notes || 'No notes yet.') + '</p></div></section>' +
+    '</dl><div class="task-notes"><h2>Notes</h2><p>' + html(task.notes || 'No notes yet.') + '</p></div>' +
+    '<div class="task-tags"><h2>Tags</h2>' + tagEditor(task, 'tasks') + '</div></section>' +
     materialList(data.resources.filter(item => item.taskId === task.id), data, subject, task);
+}
+
+export function tagsPage(data, selected) {
+  const counts = new Map(tagCounts(data));
+  const heading = pageHeading(selected ? '#' + selected : 'Tags', '', {
+    art: '<span class="page-icon tone-lavender">' + icon('tag') + '</span>',
+  });
+  const tags = counts.size ? '<nav class="global-tags" aria-label="Workspace tags">' + tagLinks([...counts.keys()], counts) + '</nav>' :
+    empty('tag', 'No tags yet', 'Add a tag to a task or material to find it here.');
+  if (!selected) return heading + tags;
+  const tasks = data.tasks.filter(task => task.tags.includes(selected));
+  const links = data.resources.filter(item => item.type === 'link' && item.tags.includes(selected));
+  const files = data.resources.filter(item => item.type === 'file' && item.tags.includes(selected));
+  const group = (label, rows) => rows ? '<section class="detail-section"><div class="section-heading"><h2>' + label +
+    '</h2></div><ul class="material-list">' + rows + '</ul></section>' : '';
+  const taskRows = tasks.map(item => '<li class="material-row tagged-task"><span class="material-icon tone-gray">' + icon('list-todo') +
+    '</span><div class="material-copy"><a href="#/tasks/' + html(item.id) + '">' + html(item.title) + '</a>' +
+    parentSubject(data.subjects.find(subject => subject.id === item.subjectId)) + tagEditor(item, 'tasks') + '</div>' +
+    statusBadge(item.status) + '</li>').join('');
+  return heading + tags + (counts.has(selected) ? group('Tasks', taskRows) + group('Links', materialRows(links, data, { tagView: true })) +
+    group('Files', materialRows(files, data, { tagView: true })) : counts.size ?
+      empty('tag', 'Nothing uses this tag', 'Choose another tag to see its items.') : '');
 }
 
 export function settingsPage(settings) {
@@ -198,7 +237,7 @@ export function settingsPage(settings) {
     '<div><h3>Restore workspace</h3><p>Choose a JSON backup to replace the current workspace.</p></div>' +
     action('Import JSON', 'import', { glyph: 'upload' }) + '</div></div></section>' +
     '<section class="setting-section"><h2>Workspace data</h2><div class="setting-panel"><div class="setting-row">' +
-    '<div><h3>Sample workspace</h3><p>Explore a populated roadmap, study materials, and 30 days of study history.</p></div>' +
+    '<div><h3>Sample workspace</h3><p>Explore a sample Inbox, tagged study materials, a roadmap, and 30 days of study history.</p></div>' +
     action('Load Sample Workspace', 'sample-workspace') + '</div><div class="setting-row">' +
     '<div><h3>Start fresh</h3><p>Clear workspace data and restore default settings.</p></div>' +
     action('Reset Workspace', 'reset-workspace', { style: 'danger-text' }) + '</div></div></section>';

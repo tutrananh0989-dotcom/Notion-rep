@@ -7,6 +7,7 @@
     <title>Study Desk</title>
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/study.css">
+    <link rel="stylesheet" href="/knowledge.css">
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4" async></script>
     <script src="https://unpkg.com/lucide@0.546.0/dist/umd/lucide.min.js" async></script>
     <script type="module" src="/js/app.js"></script>
@@ -23,6 +24,8 @@
         <nav aria-label="Workspace">
           <div class="nav-heading">Workspace</div>
           <a href="#/" class="nav-link" data-nav="dashboard" title="Dashboard"><i data-lucide="layout-dashboard" aria-hidden="true"></i><span>Dashboard</span></a>
+          <a href="#/inbox" class="nav-link" data-nav="inbox" title="Inbox"><i data-lucide="inbox" aria-hidden="true"></i><span>Inbox</span><span id="inbox-count" class="inbox-count" aria-hidden="true"></span></a>
+          <a href="#/tags" class="nav-link" data-nav="tags" title="Tags"><i data-lucide="tag" aria-hidden="true"></i><span>Tags</span></a>
           <a href="#/tasks" class="nav-link" data-nav="tasks" title="All Tasks"><i data-lucide="list-todo" aria-hidden="true"></i><span>All Tasks</span></a>
           <a href="#/roadmap" class="nav-link" data-nav="roadmap" title="Roadmap"><i data-lucide="route" aria-hidden="true"></i><span>Roadmap</span></a>
           <a href="#/focus" class="nav-link" data-nav="focus" title="Focus Studio"><i data-lucide="timer" aria-hidden="true"></i><span>Focus Studio</span></a>
@@ -64,6 +67,7 @@
       </footer>
     </dialog>
     <dialog id="editor" aria-labelledby="dialog-heading"></dialog>
+    <datalist id="workspace-tags"></datalist>
     <dialog id="command-palette" aria-label="Command palette">
       <div class="command-search">
         <i data-lucide="search" aria-hidden="true"></i>
