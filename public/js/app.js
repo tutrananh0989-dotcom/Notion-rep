@@ -1,9 +1,10 @@
 import { exportBackup, importBackup, request } from './api.js';
 import { createAnalytics } from './analytics.js';
+import { setupCommands } from './commands.js';
 import { createFocusStudio } from './focus.js';
 import { importForm, materialForm, openEditor, subjectForm, taskForm } from './forms.js';
 import { roadmapDrawer, roadmapPage, roadmapTasks } from './roadmap.js';
-import { action, empty, html, icon, iconAction, refreshIcons, subjectMark, subjectUrl } from './ui.js';
+import { action, empty, html, icon, iconAction, notify, refreshIcons, subjectMark, subjectUrl } from './ui.js';
 import { allTasks, dashboard, materialList, settingsPage, subjectPage, taskList, taskPage } from './views.js';
 
 const main = document.querySelector('main');
@@ -12,14 +13,12 @@ const breadcrumbs = document.querySelector('#breadcrumbs');
 const topbarActions = document.querySelector('#topbar-actions');
 const themeButton = document.querySelector('#theme-toggle');
 const sidebarButton = document.querySelector('.sidebar-toggle');
-const toast = document.querySelector('#toast');
 const drawer = document.querySelector('#roadmap-drawer');
-const mobile = matchMedia('(max-width: 760px)');
+const mobile = matchMedia('(max-width: 900px)');
 const filters = { search: '', status: '', priority: '' };
 const roadmap = { subjectId: '', mode: 'auto', view: 'timeline', scale: 'week', adding: false };
 let data;
 let sidebarOpen = false;
-let toastTimer;
 let writes = Promise.resolve();
 let drawerReturnFocus;
 let drawerMaterialMarkup;
@@ -27,11 +26,13 @@ let dragRow;
 let dropRow;
 const focus = createFocusStudio({ main, getData: () => data, mutate, notify });
 const analytics = createAnalytics({ main, getData: () => data, mutate, render, notify });
+const workspaceChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('study-desk.workspace') : null;
+workspaceChanges?.addEventListener('message', () => load());
 
 function route() {
-  const [section, id, tab] = location.hash.slice(1).split('/').filter(Boolean);
+  const [section, id, tab, materialId] = location.hash.slice(1).split('/').filter(Boolean);
   if (section === 'subjects') {
-    return { section, id, tab: ['notes', 'materials'].includes(tab) ? tab : 'tasks' };
+    return { section, id, tab: ['notes', 'materials'].includes(tab) ? tab : 'tasks', materialId };
   }
   if (section === 'tasks' && id) return { section: 'task', id };
   if (['tasks', 'roadmap', 'focus', 'analytics', 'settings'].includes(section)) return { section };
@@ -78,6 +79,8 @@ function renderChrome(current, crumbs = []) {
 
 function render() {
   if (!data) return;
+  document.querySelector('#command-trigger').disabled = false;
+  focus.useWorkspace(data.workspaceId);
   const current = route();
   const subject = data.subjects.find(item => item.id === current.id);
   const task = data.tasks.find(item => item.id === current.id);
@@ -126,6 +129,8 @@ function render() {
   const previousChart = main.querySelector('#roadmap-gantt');
   const chartScroll = previousChart?.scrollLeft;
   const previousQuickAdd = main.querySelector('#roadmap-quick-add');
+  const notesDraft = main.dataset.workspaceId === data.workspaceId && main.querySelector('#notes-form[data-dirty]');
+  main.dataset.workspaceId = data.workspaceId;
   const calendarScroll = analytics.captureScroll();
   renderChrome(current, crumbs);
   if (current.section === 'focus') {
@@ -146,12 +151,18 @@ function render() {
     }
     quickAdd.inert = previousQuickAdd.inert;
   }
+  const notes = main.querySelector('#notes-form');
+  if (notes && notesDraft && notes.dataset.id === notesDraft.dataset.id && notes.elements.notes.value !== notesDraft.elements.notes.value) {
+    notes.elements.notes.value = notesDraft.elements.notes.value;
+    notes.dataset.dirty = 'true';
+  }
   syncRoadmapDrawer();
   refreshIcons();
   if (selector && !active.isConnected) (document.querySelector(selector) || main).focus({ preventScroll: true });
 }
 
 function focusSelector(active) {
+  if (!active) return '';
   if (active.id) return '#' + CSS.escape(active.id);
   if (active.dataset.action) {
     const action = '[data-action="' + CSS.escape(active.dataset.action) + '"]';
@@ -162,20 +173,12 @@ function focusSelector(active) {
   return '';
 }
 
-function notify(message, failed = false) {
-  toast.innerHTML = icon(failed ? 'circle-alert' : 'circle-check') + '<span>' + html(message) + '</span>';
-  toast.classList.toggle('toast-error', failed);
-  toast.hidden = false;
-  refreshIcons();
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toast.hidden = true; }, failed ? 6500 : 3200);
-}
-
 async function load() {
   try {
     data = await request('/workspace');
     render();
   } catch (error) {
+    notify(error.message, true);
     renderChrome(route());
     main.innerHTML = empty('circle-alert', 'Could not load Study Desk', error.message,
       action('Try again', 'reload', { glyph: 'refresh-cw' }));
@@ -183,10 +186,11 @@ async function load() {
   }
 }
 
-function mutate(operation, message, after) {
+function mutate(operation, message, after, replacesWorkspace = false) {
   const result = writes.then(async () => {
     const value = await operation();
-    data = await request('/workspace');
+    data = replacesWorkspace ? value : await request('/workspace');
+    if (replacesWorkspace) workspaceChanges?.postMessage(data.workspaceId);
     after?.(value);
     render();
     if (message) notify(message);
@@ -235,7 +239,7 @@ function editMaterial(subjectId, taskId, resource) {
     submit: resource ? 'Save changes' : 'Add material',
     focusAfterClose: lockedTaskId ? drawerAttachmentButton : undefined,
     onSubmit: form => save('resources', resource?.id, form.get('type') === 'file' ? form : Object.fromEntries(form),
-      resource ? 'Material saved.' : 'Material added.'),
+      resource ? 'Material saved.' : form.get('type') === 'file' ? 'File uploaded.' : 'Material added.'),
   });
 }
 
@@ -261,8 +265,51 @@ function confirmDelete(collection, item) {
 }
 
 function setSettings(fields) {
-  return mutate(() => request('/settings', { method: 'PATCH', body: fields }));
+  return mutate(() => request('/settings', { method: 'PATCH', body: fields }), 'Settings saved.');
 }
+
+function replaceWorkspace(action) {
+  const sample = action === 'sample';
+  const label = sample ? 'Load sample workspace' : 'Reset workspace';
+  openEditor({
+    title: label + '?', submit: label, danger: true,
+    content: '<p class="dialog-note full-field">This replaces your subjects, tasks, materials, uploaded files, study history, and settings. It also clears the current timer. Export a backup first to keep a copy.</p>',
+    onSubmit: () => mutate(() => request('/workspace/' + action, { method: 'POST', body: { confirm: true } }),
+      sample ? 'Sample workspace loaded.' : 'Workspace reset.', undefined, true),
+  });
+}
+
+function focusDestination() {
+  const id = route().materialId;
+  const link = id && document.getElementById('material-' + id);
+  (link || main).focus();
+}
+
+setupCommands({
+  getData: () => data,
+  quickCommand() {
+    const current = route();
+    const task = current.section === 'task' && data.tasks.find(item => item.id === current.id);
+    const subject = data.subjects.find(item => item.id === (task?.subjectId || current.id)) || data.subjects[0];
+    return { label: focus.sessionActive ? 'Return to current Focus session' : 'Start a quick Focus session',
+      detail: focus.sessionActive ? 'Focus Studio' : subject ? '25 min · ' + subject.name : 'Create a subject to get started',
+      glyph: 'timer', href: '#/focus', quick: true, subjectId: subject?.id, taskId: task?.id };
+  },
+  choose(command) {
+    if (document.querySelector('#editor[open] [type="submit"]:disabled')) return notify('Wait for the current save to finish.');
+    if (document.querySelector('dialog[open] form[data-dirty], main form[data-dirty]') &&
+      !window.confirm('Leave this form and discard unsaved changes?')) return;
+    for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    sidebarOpen = false;
+    syncSidebar();
+    if (command.quick && !focus.sessionActive) {
+      if (command.subjectId) focus.quickStart(command.subjectId, command.taskId);
+      else return editSubject();
+    }
+    if (location.hash === command.href) focusDestination();
+    else location.hash = command.href;
+  },
+});
 
 function filterTasks() {
   const list = document.querySelector('#task-list');
@@ -380,9 +427,11 @@ const actions = {
     await exportBackup();
     notify('Backup downloaded.');
   },
+  'sample-workspace': () => replaceWorkspace('sample'),
+  'reset-workspace': () => replaceWorkspace('reset'),
   import: () => openEditor({
     title: 'Restore workspace', content: importForm(), submit: 'Restore workspace', danger: true,
-    onSubmit: form => mutate(() => importBackup(form.get('backup')), 'Workspace restored.'),
+    onSubmit: form => mutate(() => importBackup(form.get('backup')), 'Workspace restored.', undefined, true),
   }),
 };
 
@@ -393,7 +442,7 @@ window.addEventListener('hashchange', () => {
   Object.assign(filters, { search: '', status: '', priority: '' });
   render();
   window.scrollTo(0, 0);
-  main.focus({ preventScroll: true });
+  focusDestination();
 });
 
 mobile.addEventListener('change', () => {
@@ -422,7 +471,7 @@ document.addEventListener('click', async event => {
 });
 
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && sidebarOpen) {
+  if (event.key === 'Escape' && sidebarOpen && !document.querySelector('dialog[open]')) {
     sidebarOpen = false;
     syncSidebar();
     sidebarButton.focus();
@@ -430,6 +479,7 @@ document.addEventListener('keydown', event => {
 });
 
 document.addEventListener('input', event => {
+  if (event.target.form) event.target.form.dataset.dirty = 'true';
   focus.input(event.target);
   if (event.target.id === 'task-search') {
     filters.search = event.target.value;
@@ -543,6 +593,7 @@ async function addRoadmapTask(form) {
     });
     if (route().section === 'roadmap') main.querySelector('[data-action="roadmap-add"]')?.focus();
   } catch (error) {
+    notify(error.message, true);
     const currentForm = main.querySelector('#roadmap-quick-add');
     if (!currentForm) return;
     currentForm.inert = false;
@@ -561,9 +612,11 @@ async function saveRoadmapNotes(form) {
   feedback.textContent = '';
   feedback.classList.remove('form-error');
   try {
-    await save('tasks', drawer.dataset.taskId, { notes });
+    await save('tasks', drawer.dataset.taskId, { notes }, 'Notes saved.');
+    if (form.elements.notes.value === notes) delete form.dataset.dirty;
     if (form.elements.notes.value === notes) feedback.textContent = 'Notes saved.';
   } catch (error) {
+    notify(error.message, true);
     feedback.textContent = error.message;
     feedback.classList.add('form-error');
   } finally {

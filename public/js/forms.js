@@ -1,4 +1,4 @@
-import { colors, html, icon, option, priorities, refreshIcons, statuses, subjectIcons } from './ui.js';
+import { colors, html, icon, notify, option, priorities, refreshIcons, statuses, subjectIcons } from './ui.js';
 import { studyDate } from './study.js';
 
 const dialog = document.querySelector('#editor');
@@ -182,6 +182,7 @@ dialog.addEventListener('submit', async event => {
     await submitHandler(formData);
     closeEditor();
   } catch (error) {
+    notify(error.message, true);
     errorOutput.textContent = error.message;
     errorOutput.hidden = false;
   } finally {

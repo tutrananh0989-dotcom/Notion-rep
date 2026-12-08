@@ -42,7 +42,10 @@
             <span class="topbar-divider" aria-hidden="true"></span>
             <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"></nav>
           </div>
-          <div id="topbar-actions" class="flex items-center"></div>
+          <div class="topbar-tools">
+            <button type="button" class="button" id="command-trigger" aria-label="Open command palette" aria-keyshortcuts="Control+K Meta+K" title="Open command palette" disabled><i data-lucide="search" aria-hidden="true"></i><kbd>Ctrl K</kbd></button>
+            <div id="topbar-actions"></div>
+          </div>
         </header>
         <main id="main-content" class="main-content" tabindex="-1">
           <p class="loading">Loading your workspace…</p>
@@ -61,6 +64,15 @@
       </footer>
     </dialog>
     <dialog id="editor" aria-labelledby="dialog-heading"></dialog>
-    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <dialog id="command-palette" aria-label="Command palette">
+      <div class="command-search">
+        <i data-lucide="search" aria-hidden="true"></i>
+        <input id="command-search" type="text" role="combobox" aria-label="Search commands and workspace" aria-expanded="true" aria-autocomplete="list" aria-controls="command-results" placeholder="Search your workspace…" autocomplete="off" autofocus>
+        <button type="button" class="button" id="command-close" aria-label="Close command palette">Esc</button>
+      </div>
+      <ul id="command-results" role="listbox" aria-label="Results"></ul>
+      <p id="command-empty" role="status" hidden>No matches. Try a subject, task, or material title.</p>
+    </dialog>
+    <div class="toast" id="toast" role="status" aria-live="polite" popover="manual" hidden></div>
   </body>
 </html>

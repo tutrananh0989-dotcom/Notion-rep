@@ -130,7 +130,7 @@ export function materialList(items, data, subject, task) {
     if (attachedTask) meta.push(attachedTask.title);
     const href = isFile ? item.fileUrl : item.url;
     return '<li class="material-row"><span class="material-icon tone-' + (isFile ? 'sage' : 'lavender') + '">' +
-      icon(isFile ? 'file-text' : 'link-2') + '</span><div class="material-copy"><a href="' + html(href) +
+      icon(isFile ? 'file-text' : 'link-2') + '</span><div class="material-copy"><a id="material-' + html(item.id) + '" href="' + html(href) +
       '" target="_blank" rel="noopener noreferrer">' + html(item.title) + '</a><p>' +
       meta.filter(Boolean).map(html).join(' · ') + '</p></div>' +
       (item.category ? '<span class="badge category-badge">' + html(item.category) + '</span>' : '') +
@@ -196,5 +196,10 @@ export function settingsPage(settings) {
     '<div><h3>Export workspace</h3><p>Download a JSON backup of your workspace, including study history and uploaded files.</p></div>' +
     action('Export JSON', 'export', { glyph: 'download' }) + '</div><div class="setting-row">' +
     '<div><h3>Restore workspace</h3><p>Choose a JSON backup to replace the current workspace.</p></div>' +
-    action('Import JSON', 'import', { glyph: 'upload' }) + '</div></div></section>';
+    action('Import JSON', 'import', { glyph: 'upload' }) + '</div></div></section>' +
+    '<section class="setting-section"><h2>Workspace data</h2><div class="setting-panel"><div class="setting-row">' +
+    '<div><h3>Sample workspace</h3><p>Explore a populated roadmap, study materials, and 30 days of study history.</p></div>' +
+    action('Load Sample Workspace', 'sample-workspace') + '</div><div class="setting-row">' +
+    '<div><h3>Start fresh</h3><p>Clear workspace data and restore default settings.</p></div>' +
+    action('Reset Workspace', 'reset-workspace', { style: 'danger-text' }) + '</div></div></section>';
 }

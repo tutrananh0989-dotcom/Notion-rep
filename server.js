@@ -59,6 +59,7 @@ function object(value) {
 }
 
 function string(value, label, max, required = false) {
+  if (value == null && required) invalid(label + ' is required.');
   if (value == null && !required) return '';
   if (typeof value !== 'string' || value.length > max) invalid(label + ' must be text up to ' + max + ' characters.');
   if (required && !value.trim()) invalid(label + ' is required.');
@@ -200,13 +201,20 @@ function fileName(value) {
   return name.slice(0, 255).toWellFormed();
 }
 
-function starterWorkspace() {
+function emptyWorkspace() {
+  return {
+    version, workspaceId: randomUUID(), subjects: [], tasks: [], resources: [], settings: defaultSettings(),
+    roadmapOrder: [], focus: defaultFocus(), studySessions: [], retiredStudyTargets: [],
+  };
+}
+
+function starterWorkspace(sample = false) {
   const now = new Date();
   const date = offset => {
     const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
     return [day.getFullYear(), day.getMonth() + 1, day.getDate()].map(part => String(part).padStart(2, '0')).join('-');
   };
-  const createdAt = now.toISOString();
+  const createdAt = sample ? new Date(date(-30) + 'T09:00:00').toISOString() : now.toISOString();
   const subjects = [
     ['Data Structures', 'code-xml', 'sage', 'Algorithms, problem solving, and core computer science concepts.'],
     ['Design Theory', 'palette', 'lavender', 'Visual principles, typography, and the process behind good design.'],
@@ -227,12 +235,34 @@ function starterWorkspace() {
     [2, 'Read the assignment brief', 'Done', 'Low', -3, 20],
   ].map(([subject, title, status, priority, offset, estimatedMinutes]) => ({
     id: randomUUID(), subjectId: subjects[subject].id, title, status, priority,
-    startDate: '', deadline: date(offset), estimatedMinutes, notes: '', createdAt,
+    startDate: sample ? date(offset - 3) : '', deadline: date(offset), estimatedMinutes, notes: '', createdAt,
   }));
-  return {
-    version, subjects, tasks, resources: [], settings: defaultSettings(), roadmapOrder: [],
-    focus: defaultFocus(), studySessions: [],
-  };
+  const result = { ...emptyWorkspace(), subjects, tasks };
+  if (sample) {
+    const readings = [
+      ['Binary search tree visualizer', 'https://visualgo.net/en/bst', 'Practice', 'Trace a search before checking the animation.'],
+      ['Typography guide', 'https://fonts.google.com/knowledge', 'Reference', 'Compare two typefaces at body and heading sizes.'],
+      ['Writing a research paper', 'https://owl.purdue.edu/owl/general_writing/common_writing_assignments/research_papers/', 'Reading', 'Draft a research question and a working outline.'],
+    ];
+    result.resources = readings.map(([title, url, category, notes], index) => {
+      subjects[index].notes = notes;
+      tasks[index].notes = notes;
+      return newRecord({ subjectId: subjects[index].id, taskId: tasks[index].id, type: 'link', title, url, category });
+    });
+    result.studySessions = Array.from({ length: 30 }, (_, index) => {
+      const day = date(index - 29);
+      const subject = subjects[index % subjects.length];
+      const task = tasks.find(item => item.subjectId === subject.id && item.startDate <= day && day <= item.deadline);
+      const completed = new Date(day + 'T00:00:00');
+      completed.setHours([9, 14, 18, 11, 16][index % 5], 10 + index % 35);
+      return {
+        id: randomUUID(), subjectId: subject.id, taskId: task?.id ?? null, date: day,
+        timestamp: new Date(Math.min(now.getTime(), completed.getTime())).toISOString(),
+        method: ['pomodoro', '52-17', 'manual'][index % 3], durationMinutes: [25, 52, 40, 50, 104, 20][index % 6],
+      };
+    });
+  }
+  return result;
 }
 
 async function writeWorkspace(workspace) {
@@ -277,7 +307,8 @@ try {
   workspace = starterWorkspace();
   await writeWorkspace(workspace);
 }
-if (workspace.roadmapOrder == null || workspace.focus == null || workspace.studySessions == null) {
+if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus == null || workspace.studySessions == null) {
+  workspace.workspaceId ??= randomUUID();
   workspace.roadmapOrder ??= [];
   workspace.focus ??= defaultFocus();
   workspace.studySessions ??= [];
@@ -319,6 +350,7 @@ function uploadPath(storageName) {
 }
 
 function find(collection, id) {
+  identifier(id, 'item ID');
   const item = collection.find(entry => entry.id === id);
   if (!item) throw new RequestError(404, 'This item could not be found.');
   return item;
@@ -335,7 +367,27 @@ function publicResource(resource) {
 }
 
 function publicWorkspace(data) {
-  return { ...data, resources: data.resources.map(publicResource) };
+  const { retiredStudyTargets, ...fields } = data;
+  return { ...fields, resources: data.resources.map(publicResource) };
+}
+
+// Keep only IDs so a timer can finish after its task moves or its subject is deleted.
+function retireStudyTarget(draft, subjectId, taskId = null) {
+  const targets = draft.retiredStudyTargets ??= [];
+  if (!targets.some(target => target.subjectId === subjectId && target.taskId === taskId)) {
+    targets.push({ subjectId, taskId });
+  }
+}
+
+function validateStudyTarget(draft, fields) {
+  const { subjectId, taskId } = fields;
+  if (draft.subjects.some(subject => subject.id === subjectId) &&
+    (!taskId || draft.tasks.some(task => task.id === taskId && task.subjectId === subjectId))) return;
+  if (fields.method !== 'manual') {
+    const matches = target => target.subjectId === subjectId && (!taskId || target.taskId === taskId);
+    if (draft.retiredStudyTargets?.some(matches) || draft.studySessions.some(matches)) return;
+  }
+  invalid('Choose an existing subject and a task that belongs to it.');
 }
 
 async function regularFile(file) {
@@ -374,6 +426,13 @@ app.post('/api/import', jsonBackup, async (req, res) => {
 });
 app.use('/api', express.json({ limit: '512kb' }));
 app.get('/api/workspace', (_req, res) => res.json(publicWorkspace(workspace)));
+
+app.post('/api/workspace/:action', async (req, res) => {
+  const action = choice(req.params.action, ['sample', 'reset'], 'workspace action');
+  if (object(req.body).confirm !== true) invalid('Confirm the workspace replacement.');
+  const result = await update(draft => Object.assign(draft, action === 'sample' ? starterWorkspace(true) : emptyWorkspace()));
+  res.json(publicWorkspace(result));
+});
 
 app.patch('/api/focus', async (req, res) => {
   const settings = await update(draft => {
@@ -428,6 +487,9 @@ app.post('/api/study-sessions', async (req, res) => {
   const id = body.id == null ? randomUUID() : identifier(body.id, 'session ID');
   const fields = sessionFields(body);
   const { item, created } = await update(draft => {
+    if (body.workspaceId != null && body.workspaceId !== draft.workspaceId) {
+      throw new RequestError(409, 'The workspace has been replaced. Reopen Focus Studio to start a new session.');
+    }
     const existing = draft.studySessions.find(record => record.id === id);
     if (existing) {
       if (Object.entries(fields).some(([key, value]) => existing[key] !== value)) {
@@ -435,7 +497,7 @@ app.post('/api/study-sessions', async (req, res) => {
       }
       return { item: existing, created: false };
     }
-    // Preserve the original subject and task even if either changes during a session.
+    validateStudyTarget(draft, fields);
     const item = { id, ...fields };
     draft.studySessions.push(item);
     return { item, created: true };
@@ -473,6 +535,7 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
   const base = '/api/' + name;
   app.get(base, (req, res) => {
     const { subjectId } = req.query;
+    if (name === 'tasks' && subjectId) identifier(subjectId, 'subject filter');
     const records = workspace[name];
     res.json(name === 'tasks' && subjectId ? records.filter(item => item.subjectId === subjectId) : records);
   });
@@ -492,7 +555,9 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
   const edit = async (req, res) => {
     const item = await update(draft => {
       const record = find(draft[name], req.params.id);
-      Object.assign(record, fields({ ...(req.method === 'PATCH' ? record : {}), ...object(req.body) }, draft));
+      const changes = fields({ ...(req.method === 'PATCH' ? record : {}), ...object(req.body) }, draft);
+      if (name === 'tasks' && changes.subjectId !== record.subjectId) retireStudyTarget(draft, record.subjectId, record.id);
+      Object.assign(record, changes);
       if (name === 'tasks') {
         for (const resource of draft.resources.filter(item => item.taskId === record.id)) {
           resource.subjectId = record.subjectId;
@@ -504,12 +569,18 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
   };
   app.route(base + '/:id').patch(edit).put(edit).delete(async (req, res) => {
     await update(draft => {
-      const { id } = find(draft[name], req.params.id);
+      const record = find(draft[name], req.params.id);
+      const { id } = record;
       draft[name] = draft[name].filter(item => item.id !== id);
       if (name === 'subjects') {
+        retireStudyTarget(draft, id);
+        for (const task of draft.tasks) {
+          if (task.subjectId === id) retireStudyTarget(draft, id, task.id);
+        }
         draft.tasks = draft.tasks.filter(item => item.subjectId !== id);
         draft.resources = draft.resources.filter(item => item.subjectId !== id);
       } else {
+        retireStudyTarget(draft, record.subjectId, id);
         draft.resources = draft.resources.filter(item => item.taskId !== id);
       }
       const taskIds = new Set(draft.tasks.map(task => task.id));
@@ -530,12 +601,22 @@ const upload = multer({
 
 app.get('/api/resources', (req, res) => {
   const { subjectId, taskId } = req.query;
+  if (subjectId) identifier(subjectId, 'subject filter');
+  if (taskId) identifier(taskId, 'task filter');
   res.json(workspace.resources
     .filter(item => (!subjectId || item.subjectId === subjectId) && (!taskId || item.taskId === taskId))
     .map(publicResource));
 });
 app.get('/api/resources/:id', (req, res) => res.json(publicResource(find(workspace.resources, req.params.id))));
-app.post('/api/resources', upload.single('file'), async (req, res) => {
+const uploadFile = upload.single('file');
+app.post('/api/resources', (req, res, next) => {
+  uploadFile(req, res, error => {
+    if (error && !(error instanceof multer.MulterError) && /boundary|unexpected end of (form|file)|malformed part header/i.test(error.message)) {
+      return next(new RequestError(400, 'The upload form is incomplete.'));
+    }
+    next(error);
+  });
+}, async (req, res) => {
   const file = req.file;
   const item = await update(async (draft, addedFiles) => {
     if (file) addedFiles.push(file.path);
@@ -639,7 +720,8 @@ app.get('/api/export', async (_req, res) => {
       const { storageName, ...metadata } = item;
       resources.push({ ...metadata, fileData: (await readFile(file)).toString('base64') });
     }
-    return { ...workspace, resources };
+    const { retiredStudyTargets, ...fields } = workspace;
+    return { ...fields, resources };
   });
   res.attachment('study-desk-backup.json').json(backup);
 });
@@ -713,7 +795,7 @@ async function restoreWorkspace(input, draft, addedFiles) {
       await syncFile(destination);
     }
   }
-  Object.assign(draft, restored);
+  Object.assign(draft, restored, { workspaceId: randomUUID(), retiredStudyTargets: [] });
   return draft;
 }
 

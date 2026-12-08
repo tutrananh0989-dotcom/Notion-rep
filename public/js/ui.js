@@ -34,6 +34,21 @@ export function refreshIcons() {
   }
 }
 
+let toastTimer;
+export function notify(message, failed = false) {
+  const toast = document.querySelector('#toast');
+  toast.innerHTML = icon(failed ? 'circle-alert' : 'circle-check') + '<span>' + html(message) + '</span>';
+  toast.classList.toggle('toast-error', failed);
+  toast.hidden = false;
+  toast.showPopover?.();
+  refreshIcons();
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.hidePopover?.();
+    toast.hidden = true;
+  }, failed ? 6500 : 3200);
+}
+
 export function subjectMark(subject, size = '') {
   const name = subject.icon || 'book-open';
   const art = Object.hasOwn(subjectIcons, name) ? icon(symbols[name] || name) : html(name);
