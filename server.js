@@ -6,8 +6,9 @@ import { copyFile, lstat, mkdir, open, readFile, rename, rm, writeFile } from 'n
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sequenceTasks } from './public/js/roadmap-order.js';
-import { methods, youtubeId } from './public/js/study.js';
+import { methods, studyDate, youtubeId } from './public/js/study.js';
 import { capturedUrl, fileKind, maxTagLength, normalizeTag, readingStatuses } from './public/js/knowledge.js';
+import { calculateNextOccurrence, dayOfWeek, frequencies } from './public/js/planner.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(root, process.env.STUDY_DESK_DATA_DIR || 'data');
@@ -21,7 +22,7 @@ const priorities = ['Low', 'Medium', 'High'];
 const colors = ['sage', 'lavender', 'peach', 'sky', 'rose', 'gray'];
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
 const storagePattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-const defaultSettings = () => ({ theme: 'light', sidebarCollapsed: false });
+const defaultSettings = () => ({ theme: 'light', sidebarCollapsed: false, dailyCapacityMinutes: 240 });
 
 function defaultFocus() {
   const playlist = [
@@ -100,6 +101,110 @@ function subjectFields(data) {
   };
 }
 
+function subtaskItemFields(data) {
+  const item = object(data);
+  const done = item.done ?? false;
+  if (typeof done !== 'boolean') invalid('Subtask completion must be true or false.');
+  return {
+    title: string(item.title, 'Subtask title', 160, true).trim(),
+    done,
+  };
+}
+
+function subtasksFields(value = []) {
+  if (!Array.isArray(value)) invalid('Subtasks must be a list.');
+  if (value.length > 100) invalid('A task can have up to 100 subtasks.');
+  const ids = new Set();
+  return value.map(entry => {
+    const item = object(entry);
+    const id = item.id == null ? randomUUID() : identifier(item.id, 'subtask ID');
+    if (ids.has(id)) invalid('Duplicate subtask ID.');
+    ids.add(id);
+    return { id, ...subtaskItemFields(item) };
+  });
+}
+
+function recurrenceFields(value = null, fallbackDate = '') {
+  if (value == null || value === '') return null;
+  const item = object(value);
+  if (typeof item.enabled !== 'boolean') invalid('Recurrence enabled must be true or false.');
+  if (!item.enabled && item.frequency == null) return null;
+  const frequency = choice(item.frequency, frequencies, 'recurrence frequency');
+  const result = { enabled: item.enabled, frequency };
+  if (frequency === 'weekly' || item.daysOfWeek !== undefined) {
+    if (item.daysOfWeek === undefined) {
+      result.daysOfWeek = [dayOfWeek(fallbackDate || studyDate())];
+    } else {
+      if (!Array.isArray(item.daysOfWeek) || item.daysOfWeek.some(day => !Number.isSafeInteger(day) || day < 0 || day > 6)) {
+        invalid('Days of week must be whole numbers from 0 to 6.');
+      }
+      const days = [...new Set(item.daysOfWeek)].sort((a, b) => a - b);
+      if (item.enabled && frequency === 'weekly' && !days.length) {
+        invalid('Choose at least one day of the week for weekly recurrence.');
+      }
+      result.daysOfWeek = days;
+    }
+  }
+  if (item.lastCompletedDate != null && item.lastCompletedDate !== '') {
+    result.lastCompletedDate = calendarDate(item.lastCompletedDate, 'last completed date');
+  }
+  return result;
+}
+
+function dailyPlanFields(data, tasks) {
+  const { topThreeTaskIds } = object(data);
+  if (!Array.isArray(topThreeTaskIds)) invalid('Top priorities must be a list of task IDs.');
+  if (topThreeTaskIds.length > 3) invalid('Choose up to 3 top priorities per day.');
+  const validIds = new Set(tasks.map(task => task.id));
+  const seen = new Set();
+  for (const id of topThreeTaskIds) {
+    identifier(id, 'priority task ID');
+    if (!validIds.has(id)) invalid('One of the selected tasks no longer exists.');
+    if (seen.has(id)) invalid('A task can be pinned only once per day.');
+    seen.add(id);
+  }
+  return { topThreeTaskIds: [...seen] };
+}
+
+function dailyPlansMapFields(input = {}, tasks) {
+  const source = object(input);
+  const validIds = new Set(tasks.map(task => task.id));
+  const plans = {};
+  for (const [key, value] of Object.entries(source)) {
+    const date = calendarDate(key, 'daily plan date');
+    if (!date) invalid('Invalid daily plan date.');
+    const plan = object(value);
+    if (!Array.isArray(plan.topThreeTaskIds)) invalid('Top priorities must be a list of task IDs.');
+    const seen = new Set();
+    for (const id of plan.topThreeTaskIds) {
+      identifier(id, 'priority task ID');
+      if (validIds.has(id) && !seen.has(id) && seen.size < 3) seen.add(id);
+    }
+    plans[date] = { topThreeTaskIds: [...seen] };
+  }
+  return plans;
+}
+
+function pruneDailyPlans(draft, taskIds) {
+  for (const plan of Object.values(draft.dailyPlans ?? {})) {
+    if (Array.isArray(plan?.topThreeTaskIds)) {
+      plan.topThreeTaskIds = plan.topThreeTaskIds.filter(taskId => taskIds.has(taskId));
+    }
+  }
+}
+
+function applyTaskRollover(task, completedDateInput) {
+  const completedDate = completedDateInput ? calendarDate(completedDateInput, 'completion date') : studyDate();
+  if (!completedDate) invalid('Invalid completion date.');
+  const next = calculateNextOccurrence(task, completedDate);
+  task.startDate = next.startDate;
+  task.deadline = next.deadline;
+  task.status = 'Not Started';
+  task.subtasks = (task.subtasks || []).map(subtask => ({ ...subtask, done: false }));
+  task.recurrence = { ...task.recurrence, lastCompletedDate: next.lastCompletedDate };
+  return next.deadline;
+}
+
 function taskFields(data, workspace) {
   const subjectId = identifier(data.subjectId, 'subject');
   if (!workspace.subjects.some(subject => subject.id === subjectId)) invalid('Choose an existing subject.');
@@ -120,6 +225,8 @@ function taskFields(data, workspace) {
     estimatedMinutes,
     notes: string(data.notes, 'Notes', 100000),
     tags: tagFields(data.tags),
+    subtasks: subtasksFields(data.subtasks),
+    recurrence: recurrenceFields(data.recurrence, deadline || startDate),
   };
 }
 
@@ -177,7 +284,12 @@ function resourceFields(data, workspace, type) {
 
 function settingsFields(data) {
   if (typeof data.sidebarCollapsed !== 'boolean') invalid('Sidebar collapsed must be true or false.');
-  return { theme: choice(data.theme, ['light', 'dark'], 'theme'), sidebarCollapsed: data.sidebarCollapsed };
+  const dailyCapacityMinutes = wholeNumber(data.dailyCapacityMinutes ?? 240, 1, 1440, 'Daily capacity minutes');
+  return {
+    theme: choice(data.theme, ['light', 'dark'], 'theme'),
+    sidebarCollapsed: data.sidebarCollapsed,
+    dailyCapacityMinutes,
+  };
 }
 
 function wholeNumber(value, min, max, label) {
@@ -224,8 +336,9 @@ function fileName(value) {
 
 function emptyWorkspace() {
   return {
-    version, workspaceId: randomUUID(), subjects: [], tasks: [], resources: [], inbox: [], settings: defaultSettings(),
-    roadmapOrder: [], focus: defaultFocus(), studySessions: [], retiredStudyTargets: [],
+    version, workspaceId: randomUUID(), subjects: [], tasks: [], resources: [], inbox: [],
+    dailyPlans: {}, settings: defaultSettings(), roadmapOrder: [], focus: defaultFocus(),
+    studySessions: [], retiredStudyTargets: [],
   };
 }
 
@@ -243,24 +356,40 @@ function starterWorkspace(sample = false) {
   ].map(([name, icon, color, description]) => ({
     id: randomUUID(), name, icon, color, description, notes: '', createdAt,
   }));
+  const makeSubtasks = items => items.map(([title, done]) => ({ id: randomUUID(), title, done }));
   const tasks = [
-    [0, 'Review binary search trees', 'In Progress', 'High', 1, 45],
-    [1, 'Create a typography moodboard', 'Not Started', 'Medium', 3, 60],
-    [2, 'Draft research paper outline', 'In Progress', 'High', 5, 50],
-    [0, 'Practice graph traversal problems', 'Not Started', 'Medium', 8, 70],
-    [0, 'Review arrays and linked lists', 'Done', 'Medium', -4, 45],
-    [0, 'Complete sorting exercises', 'Done', 'Low', -2, 30],
-    [1, 'Collect references for color study', 'Not Started', 'Low', 9, 25],
-    [1, 'Review basic composition', 'Done', 'Medium', -1, 30],
-    [2, 'Gather sources for literature review', 'Not Started', 'Medium', 11, 45],
-    [2, 'Read the assignment brief', 'Done', 'Low', -3, 20],
-  ].map(([subject, title, status, priority, offset, estimatedMinutes]) => ({
+    [0, 'Review binary search trees', 'In Progress', 'High', 0, 1, 90,
+      [['Review insertion and deletion cases', true], ['Trace in-order & level-order traversal', true], ['Solve 3 balanced BST exercises', false]], null],
+    [1, 'Create a typography moodboard', 'Not Started', 'Medium', 0, 2, 120,
+      [['Collect serif and sans-serif pairings', true], ['Test heading hierarchy scales', false], ['Annotate contrast & readability notes', false], ['Export comparison board', false]], null],
+    [2, 'Draft research paper outline', 'In Progress', 'High', 1, 3, 180,
+      [['Finalize thesis statement', true], ['Map three supporting arguments', false], ['Slot primary citations per section', false]], null],
+    [0, 'Practice graph traversal problems', 'Not Started', 'Medium', 3, 5, 120,
+      [['Sketch adjacency list representation', false], ['Implement BFS shortest-path trace', false], ['Compare DFS cycle detection', false]], null],
+    [0, 'Review arrays and linked lists', 'Done', 'Medium', -7, -4, 45, [], null],
+    [0, 'Complete sorting exercises', 'Done', 'Low', -5, -2, 30, [], null],
+    [1, 'Collect references for color study', 'Not Started', 'Low', 2, 2, 110, [], null],
+    [1, 'Review basic composition', 'Done', 'Medium', -4, -1, 30, [], null],
+    [2, 'Gather sources for literature review', 'Not Started', 'Medium', 2, 2, 60, [], null],
+    [2, 'Read the assignment brief', 'Done', 'Low', -6, -3, 20, [], null],
+    [0, 'Daily algorithm warm-up & recall', 'Not Started', 'Medium', 0, 0, 45,
+      [['Review 10 spaced-repetition cards', false], ['Solve one warm-up prompt', false]],
+      { enabled: true, frequency: 'weekdays' }],
+    [2, 'Weekly source log & writing reflection', 'Not Started', 'Medium', 1, 1, 65,
+      [['Summarize new articles read', false], ['Update bibliography tags', false]],
+      { enabled: true, frequency: 'weekly', daysOfWeek: [dayOfWeek(date(1))] }],
+  ].map(([subject, title, status, priority, startOffset, endOffset, estimatedMinutes, subtasks, recurrence]) => ({
     id: randomUUID(), subjectId: subjects[subject].id, title, status, priority,
-    startDate: sample ? date(offset - 3) : '', deadline: date(offset), estimatedMinutes, notes: '', createdAt,
+    startDate: sample || recurrence ? date(startOffset) : '', deadline: date(endOffset), estimatedMinutes, notes: '', createdAt,
     tags: sample ? [['exam'], ['reference'], ['writing']][subject] : [],
+    subtasks: makeSubtasks(subtasks),
+    recurrence,
   }));
   const result = { ...emptyWorkspace(), subjects, tasks };
   if (sample) {
+    result.dailyPlans = {
+      [date(0)]: { topThreeTaskIds: [tasks[0].id, tasks[10].id, tasks[1].id] },
+    };
     const readings = [
       ['Binary search tree visualizer', 'https://visualgo.net/en/bst', 'Practice', 'Trace a search before checking the animation.'],
       ['Typography guide', 'https://fonts.google.com/knowledge', 'Reference', 'Compare two typefaces at body and heading sizes.'],
@@ -335,15 +464,29 @@ try {
   await writeWorkspace(workspace);
 }
 if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus == null || workspace.studySessions == null ||
-  workspace.inbox == null || [...workspace.tasks, ...workspace.resources].some(item => item.tags == null) ||
+  workspace.inbox == null || workspace.dailyPlans == null || workspace.settings == null ||
+  workspace.settings.dailyCapacityMinutes == null ||
+  [...workspace.tasks, ...workspace.resources].some(item => item.tags == null) ||
+  workspace.tasks.some(item => !Array.isArray(item.subtasks) || item.recurrence === undefined) ||
   workspace.resources.some(item => item.readingStatus == null)) {
   workspace.workspaceId ??= randomUUID();
   workspace.roadmapOrder ??= [];
   workspace.focus ??= defaultFocus();
   workspace.studySessions ??= [];
   workspace.inbox ??= [];
+  workspace.dailyPlans ??= {};
+  workspace.settings = {
+    ...defaultSettings(),
+    ...workspace.settings,
+    dailyCapacityMinutes: workspace.settings?.dailyCapacityMinutes ?? 240,
+  };
   for (const item of [...workspace.tasks, ...workspace.resources]) item.tags ??= [];
+  for (const task of workspace.tasks) {
+    task.subtasks = Array.isArray(task.subtasks) ? subtasksFields(task.subtasks) : [];
+    task.recurrence = task.recurrence ? recurrenceFields(task.recurrence, task.deadline || task.startDate) : null;
+  }
   for (const item of workspace.resources) item.readingStatus ??= readingStatuses[0];
+  pruneDailyPlans(workspace, new Set(workspace.tasks.map(task => task.id)));
   await writeWorkspace(workspace);
 }
 
@@ -623,11 +766,18 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
       if (body.workspaceId != null && body.workspaceId !== draft.workspaceId) throw new RequestError(409, 'The workspace has been replaced.');
       const changes = fields({ ...(req.method === 'PATCH' ? record : {}), ...body }, draft);
       if (name === 'tasks' && changes.subjectId !== record.subjectId) retireStudyTarget(draft, record.subjectId, record.id);
-      Object.assign(record, changes);
       if (name === 'tasks') {
+        if (body.stopRepeating === true) changes.recurrence = null;
+        const transitioningToDone = record.status !== 'Done' && changes.status === 'Done';
+        Object.assign(record, changes);
+        if (transitioningToDone && record.recurrence?.enabled && !body.skipRollover) {
+          applyTaskRollover(record, body.completedDate);
+        }
         for (const resource of draft.resources.filter(item => item.taskId === record.id)) {
           resource.subjectId = record.subjectId;
         }
+      } else {
+        Object.assign(record, changes);
       }
       return record;
     });
@@ -651,6 +801,7 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
       }
       const taskIds = new Set(draft.tasks.map(task => task.id));
       draft.roadmapOrder = draft.roadmapOrder.filter(taskId => taskIds.has(taskId));
+      pruneDailyPlans(draft, taskIds);
     });
     res.sendStatus(204);
   });
@@ -797,6 +948,127 @@ for (const collection of ['tasks', 'resources']) {
   app.route('/api/' + collection + '/:id/tags/:tag').put(updateTag).delete(updateTag);
 }
 
+app.get('/api/daily-plans', (_req, res) => res.json(workspace.dailyPlans));
+app.get('/api/daily-plans/:date', (req, res) => {
+  const date = calendarDate(req.params.date, 'daily plan date');
+  if (!date) invalid('Invalid daily plan date.');
+  res.json({ date, ...(workspace.dailyPlans[date] ?? { topThreeTaskIds: [] }) });
+});
+const saveDailyPlan = async (req, res) => {
+  const date = calendarDate(req.params.date, 'daily plan date');
+  if (!date) invalid('Invalid daily plan date.');
+  const body = object(req.body);
+  const plan = await update(draft => {
+    const entry = dailyPlanFields(body, draft.tasks);
+    draft.dailyPlans[date] = entry;
+    return { date, ...entry };
+  });
+  res.json(plan);
+};
+app.route('/api/daily-plans/:date').put(saveDailyPlan).patch(saveDailyPlan);
+
+app.post('/api/tasks/:id/subtasks', async (req, res) => {
+  const body = object(req.body);
+  const subtask = await update(draft => {
+    const task = find(draft.tasks, req.params.id);
+    if (task.subtasks.length >= 100) invalid('A task can have up to 100 subtasks.');
+    const record = { id: randomUUID(), ...subtaskItemFields(body) };
+    task.subtasks.push(record);
+    return record;
+  });
+  res.status(201).json(subtask);
+});
+
+app.patch('/api/tasks/:id/subtasks/order', async (req, res) => {
+  const { subtaskIds } = object(req.body);
+  if (!Array.isArray(subtaskIds)) invalid('Subtask order must be a list of subtask IDs.');
+  const subtasks = await update(draft => {
+    const task = find(draft.tasks, req.params.id);
+    if (subtaskIds.length !== task.subtasks.length) invalid('Include every subtask ID when reordering.');
+    const map = new Map(task.subtasks.map(item => [item.id, item]));
+    const seen = new Set();
+    task.subtasks = subtaskIds.map(id => {
+      identifier(id, 'subtask ID');
+      if (seen.has(id) || !map.has(id)) invalid('Invalid subtask order.');
+      seen.add(id);
+      return map.get(id);
+    });
+    return task.subtasks;
+  });
+  res.json(subtasks);
+});
+
+app.patch('/api/tasks/:id/subtasks/:subtaskId/move', async (req, res) => {
+  const offset = choice(object(req.body).offset, [-1, 1], 'subtask move');
+  const subtasks = await update(draft => {
+    const task = find(draft.tasks, req.params.id);
+    const list = task.subtasks;
+    const index = list.indexOf(find(list, req.params.subtaskId));
+    const next = index + offset;
+    if (next >= 0 && next < list.length) [list[index], list[next]] = [list[next], list[index]];
+    return list;
+  });
+  res.json(subtasks);
+});
+
+app.route('/api/tasks/:id/subtasks/:subtaskId').patch(async (req, res) => {
+  const body = object(req.body);
+  const subtask = await update(draft => {
+    const task = find(draft.tasks, req.params.id);
+    const record = find(task.subtasks, req.params.subtaskId);
+    Object.assign(record, subtaskItemFields({ ...record, ...body }));
+    return record;
+  });
+  res.json(subtask);
+}).delete(async (req, res) => {
+  await update(draft => {
+    const task = find(draft.tasks, req.params.id);
+    const record = find(task.subtasks, req.params.subtaskId);
+    task.subtasks.splice(task.subtasks.indexOf(record), 1);
+  });
+  res.sendStatus(204);
+});
+
+const completeOrRolloverTask = async (req, res) => {
+  const body = req.body == null ? {} : object(req.body);
+  if (body.stopRepeating !== undefined && typeof body.stopRepeating !== 'boolean') {
+    invalid('Stop repeating must be true or false.');
+  }
+  const result = await update(draft => {
+    const record = find(draft.tasks, req.params.id);
+    if (body.stopRepeating) {
+      record.recurrence = null;
+      record.status = 'Done';
+      return { task: record, rolledOver: false, nextDate: null };
+    }
+    if (record.recurrence?.enabled) {
+      const nextDate = applyTaskRollover(record, body.completedDate);
+      return { task: record, rolledOver: true, nextDate };
+    }
+    record.status = 'Done';
+    return { task: record, rolledOver: false, nextDate: null };
+  });
+  res.json(result);
+};
+app.post('/api/tasks/:id/complete', completeOrRolloverTask);
+app.post('/api/tasks/:id/rollover', completeOrRolloverTask);
+
+const stopTaskRecurrence = async (req, res) => {
+  const body = req.body == null ? {} : object(req.body);
+  if (body.markDone !== undefined && typeof body.markDone !== 'boolean') {
+    invalid('Mark done must be true or false.');
+  }
+  const task = await update(draft => {
+    const record = find(draft.tasks, req.params.id);
+    record.recurrence = null;
+    if (body.markDone) record.status = 'Done';
+    return record;
+  });
+  res.json(task);
+};
+app.delete('/api/tasks/:id/recurrence', stopTaskRecurrence);
+app.post('/api/tasks/:id/stop-recurrence', stopTaskRecurrence);
+
 async function previewType(file, name) {
   const handle = await open(file, 'r');
   const bytes = Buffer.alloc(12);
@@ -867,6 +1139,15 @@ app.route('/api/settings').post(editSettings).patch(editSettings).put(editSettin
   await update(draft => { draft.settings = defaultSettings(); });
   res.sendStatus(204);
 });
+app.patch('/api/settings/capacity', async (req, res) => {
+  const body = object(req.body);
+  const settings = await update(draft => {
+    const dailyCapacityMinutes = wholeNumber(body.dailyCapacityMinutes, 1, 1440, 'Daily capacity minutes');
+    draft.settings = settingsFields({ ...draft.settings, dailyCapacityMinutes });
+    return draft.settings;
+  });
+  res.json(settings);
+});
 
 app.get('/api/export', async (_req, res) => {
   const backup = await queue(async () => {
@@ -914,6 +1195,7 @@ async function restoreWorkspace(input, draft, addedFiles) {
     settings: settingsFields({ ...defaultSettings(), ...object(input.settings) }),
   };
   restored.tasks = importRecords(input.tasks, 'Tasks', item => taskFields(item, restored));
+  restored.dailyPlans = dailyPlansMapFields(input.dailyPlans ?? {}, restored.tasks);
   restored.roadmapOrder = input.roadmapOrder ?? [];
   roadmapIds(restored.roadmapOrder, restored.tasks);
   const focus = { ...defaultFocus(), ...object(input.focus ?? {}) };

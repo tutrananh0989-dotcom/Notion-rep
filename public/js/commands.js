@@ -1,10 +1,10 @@
 import { html, icon, refreshIcons, subjectUrl } from './ui.js';
 
 const views = [
-  ['Dashboard', '#/', 'layout-dashboard'], ['All Tasks', '#/tasks', 'list-todo'],
-  ['Roadmap', '#/roadmap', 'route'], ['Focus Studio', '#/focus', 'timer'],
-  ['Analytics & Heatmap', '#/analytics', 'chart-no-axes-column'], ['Settings', '#/settings', 'settings'],
-  ['Inbox', '#/inbox', 'inbox'], ['Tags', '#/tags', 'tag'],
+  ['Dashboard', '#/', 'layout-dashboard'], ['Today', '#/today', 'calendar-check'],
+  ['All Tasks', '#/tasks', 'list-todo'], ['Roadmap', '#/roadmap', 'route'],
+  ['Focus Studio', '#/focus', 'timer'], ['Analytics & Heatmap', '#/analytics', 'chart-no-axes-column'],
+  ['Settings', '#/settings', 'settings'], ['Inbox', '#/inbox', 'inbox'], ['Tags', '#/tags', 'tag'],
 ];
 
 export function setupCommands({ getData, quickCommand, choose }) {

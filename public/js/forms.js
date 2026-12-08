@@ -1,5 +1,6 @@
 import { colors, html, icon, notify, option, priorities, refreshIcons, statuses, subjectIcons } from './ui.js';
 import { studyDate } from './study.js';
+import { dayOfWeek, isRecurring, shortWeekdays } from './planner.js';
 
 const dialog = document.querySelector('#editor');
 let submitHandler;
@@ -38,6 +39,21 @@ export function subjectForm(subject = {}) {
 
 export function taskForm(subjects, task = {}) {
   const subjectOptions = subjects.map(item => option(item.id, item.name, task.subjectId)).join('');
+  const repeating = isRecurring(task);
+  const frequency = task.recurrence?.frequency || 'daily';
+  const defaultDay = dayOfWeek(task.deadline || task.startDate || studyDate());
+  const selectedDays = task.recurrence?.daysOfWeek?.length ? task.recurrence.daysOfWeek : [defaultDay];
+  const frequencyOptions = [
+    ['daily', 'Daily'],
+    ['weekdays', 'Weekdays (Mon–Fri)'],
+    ['weekly', 'Weekly'],
+  ].map(([value, label]) => option(value, label, frequency)).join('');
+  const dayPills = shortWeekdays.map((label, index) =>
+    '<label class="weekday-pill"><input type="checkbox" name="repeatDays" value="' + index + '"' +
+    (selectedDays.includes(index) ? ' checked' : '') + '><span>' + label + '</span></label>').join('');
+  const lastCompleted = task.recurrence?.lastCompletedDate
+    ? '<small class="repeat-last-done">Last completed: ' + html(task.recurrence.lastCompletedDate) + '</small>'
+    : '';
   return field('title', 'Title', input('title', task.title, 'maxlength="160" required autofocus placeholder="e.g. Review chapter 2"'), 'full-field') +
     field('subjectId', 'Subject', '<select id="editor-subjectId" name="subjectId" required>' + subjectOptions + '</select>', 'full-field') +
     field('status', 'Status', select('status', statuses, task.status || 'Not Started')) +
@@ -45,7 +61,37 @@ export function taskForm(subjects, task = {}) {
     field('startDate', 'Start date', input('startDate', task.startDate, 'type="date"')) +
     field('deadline', 'Deadline', input('deadline', task.deadline, 'type="date"')) +
     field('estimatedMinutes', 'Estimated minutes', input('estimatedMinutes', task.estimatedMinutes, 'type="number" min="0" max="9007199254740991" step="1" placeholder="e.g. 45"'), 'full-field') +
+    '<div class="repeat-box full-field"><label class="repeat-toggle"><input type="checkbox" id="editor-repeatEnabled" name="repeatEnabled" value="1" data-repeat-toggle' +
+    (repeating ? ' checked' : '') + '>' + icon('repeat') + '<span>Repeat task</span></label>' +
+    '<div class="repeat-fields" data-repeat-fields' + (repeating ? '' : ' hidden') + '>' +
+    '<div class="field"><label for="editor-repeatFrequency">Frequency</label><select id="editor-repeatFrequency" name="repeatFrequency" data-repeat-frequency>' +
+    frequencyOptions + '</select></div>' +
+    '<fieldset class="repeat-weekdays" data-repeat-weekly' + (frequency === 'weekly' ? '' : ' hidden') +
+    '><legend>Days of the week</legend><div class="weekday-pills">' + dayPills + '</div></fieldset>' +
+    lastCompleted + '</div></div>' +
     field('notes', 'Notes', textarea('notes', task.notes, 'maxlength="100000" rows="3" placeholder="Add details or a checklist"'), 'full-field');
+}
+
+export function parseTaskForm(form, existingTask) {
+  const repeatEnabled = Boolean(form.get('repeatEnabled'));
+  const repeatFrequency = form.get('repeatFrequency') || 'daily';
+  const repeatDays = form.getAll('repeatDays').map(Number);
+  const fields = Object.fromEntries(form);
+  delete fields.repeatEnabled;
+  delete fields.repeatFrequency;
+  delete fields.repeatDays;
+  fields.estimatedMinutes = fields.estimatedMinutes === '' ? null : Number(fields.estimatedMinutes);
+  if (repeatEnabled) {
+    const rec = { enabled: true, frequency: repeatFrequency };
+    if (repeatFrequency === 'weekly') rec.daysOfWeek = repeatDays;
+    if (existingTask?.recurrence?.lastCompletedDate) {
+      rec.lastCompletedDate = existingTask.recurrence.lastCompletedDate;
+    }
+    fields.recurrence = rec;
+  } else {
+    fields.recurrence = null;
+  }
+  return fields;
 }
 
 export function quickTaskForm(subjects, subjectId) {
@@ -153,6 +199,23 @@ dialog.addEventListener('cancel', event => {
 });
 
 dialog.addEventListener('change', event => {
+  if (event.target.matches('[data-repeat-toggle]')) {
+    const box = dialog.querySelector('[data-repeat-fields]');
+    if (box) box.hidden = !event.target.checked;
+    return;
+  }
+  if (event.target.matches('[data-repeat-frequency]')) {
+    const weekly = dialog.querySelector('[data-repeat-weekly]');
+    if (!weekly) return;
+    const isWeekly = event.target.value === 'weekly';
+    weekly.hidden = !isWeekly;
+    if (isWeekly && !weekly.querySelector('input[name="repeatDays"]:checked')) {
+      const anchor = dialog.querySelector('[name="deadline"]')?.value || dialog.querySelector('[name="startDate"]')?.value || studyDate();
+      const box = weekly.querySelector('input[name="repeatDays"][value="' + dayOfWeek(anchor) + '"]');
+      if (box) box.checked = true;
+    }
+    return;
+  }
   if (!event.target.matches('[data-material-type]')) return;
   const isFile = event.target.value === 'file';
   const fileFields = dialog.querySelector('[data-file-fields]');

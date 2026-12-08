@@ -237,6 +237,11 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
       timer.configure({ method: 'pomodoro', phase: 'focus', cycles: 0, subjectId, taskId: taskId || '' });
       timer.control('start');
     },
+    selectTarget(subjectId, taskId) {
+      if (timer.state.id) return false;
+      timer.configure({ phase: 'focus', cycles: 0, subjectId: subjectId || '', taskId: taskId || '' });
+      return true;
+    },
     activate(baseTitle) {
       title = baseTitle;
       timer.activate();

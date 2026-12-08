@@ -1,9 +1,12 @@
 import {
   action, dateKey, dueLabel, empty, formatDay, html, icon, iconAction, option, priorities,
-  priorityBadge, sizeLabel, statusBadge, statuses, subjectMark, subjectUrl,
+  priorityBadge, recurrenceBadge, sizeLabel, statusBadge, statuses, subjectMark, subjectUrl,
 } from './ui.js';
 import { readingStatuses } from './knowledge.js';
 import { materialUrl, parentSubject, readingBadge, tagCounts, tagEditor, tagLinks } from './knowledge-ui.js';
+import { isRecurring, recurrenceSummary } from './planner.js';
+import { durationLabel } from './study.js';
+import { stopRecurrenceButton, subtaskManager, subtaskProgressPill } from './today.js';
 
 const upcomingDeadline = task => task.status !== 'Done' && task.deadline >= dateKey();
 const soon = task => upcomingDeadline(task) && task.deadline <= dateKey(6);
@@ -14,9 +17,13 @@ export function taskCheckbox(task) {
     (task.status === 'Done' ? ' incomplete' : ' complete') + '">';
 }
 
-function taskTitle(task, mobileSubject) {
-  return '<div class="task-name">' + taskCheckbox(task) + '<div><a class="' + (task.status === 'Done' ? 'completed-title' : '') +
-    '" href="#/tasks/' + html(task.id) + '">' + html(task.title) + '</a>' +
+function taskTitle(task, mobileSubject, { showSubtaskToggle = false, expanded = false } = {}) {
+  const pill = showSubtaskToggle
+    ? subtaskProgressPill(task, expanded)
+    : subtaskProgressPill(task, false, { allowEmpty: false });
+  return '<div class="task-name">' + taskCheckbox(task) + '<div class="task-name-body"><div class="task-title-line"><a class="' +
+    (task.status === 'Done' ? 'completed-title' : '') + '" href="#/tasks/' + html(task.id) + '">' + html(task.title) + '</a>' +
+    recurrenceBadge(task, true) + pill + '</div>' +
     (mobileSubject ? '<small class="dashboard-mobile-subject">' + html(mobileSubject.name) + '</small>' : '') + '</div></div>';
 }
 
@@ -91,7 +98,7 @@ function taskFilters(filters, subjectId) {
     '</div></div>';
 }
 
-export function taskList(data, filters, subjectId) {
+export function taskList(data, filters, subjectId, uiState = {}) {
   const rawTasks = data.tasks.filter(task => !subjectId || task.subjectId === subjectId);
   const search = filters.search.trim().toLowerCase();
   const tasks = rawTasks.filter(task => (!filters.status || task.status === filters.status) &&
@@ -100,24 +107,31 @@ export function taskList(data, filters, subjectId) {
   if (!rawTasks.length) return empty('list-todo', 'No tasks yet', 'Create a task to start tracking your study work.');
   if (!tasks.length) return empty('search', 'No matching tasks', 'Try different search terms or clear your filters.',
     action('Clear filters', 'clear-filters'));
+  const colCount = subjectId ? 5 : 6;
   return '<div class="table-frame"><table class="task-table"><thead><tr><th scope="col">Task</th>' +
     (subjectId ? '' : '<th scope="col">Subject</th>') +
     '<th scope="col">Status</th><th scope="col">Priority</th><th scope="col">Deadline</th><th scope="col"><span class="sr-only">Actions</span></th>' +
     '</tr></thead><tbody>' + tasks.map(task => {
       const overdue = task.status !== 'Done' && task.deadline && task.deadline < dateKey();
-      return '<tr><td>' + taskTitle(task) + '</td>' +
+      const expanded = Boolean(uiState.expandedSubtasks?.has(task.id));
+      return '<tr' + (expanded ? ' class="task-row-expanded"' : '') + '><td>' +
+        taskTitle(task, undefined, { showSubtaskToggle: true, expanded }) + '</td>' +
         (subjectId ? '' : '<td>' + subjectLabel(data.subjects.find(subject => subject.id === task.subjectId)) + '</td>') +
         '<td>' + statusBadge(task.status) + '</td><td>' + priorityBadge(task.priority) + '</td><td class="date-cell' +
         (overdue ? ' overdue' : '') + '">' + html(dueLabel(task.deadline)) + (overdue ? '<span class="sr-only"> overdue</span>' : '') +
-        '</td><td class="row-actions">' + iconAction('Edit task', 'edit-task', 'pencil', task.id) +
-        iconAction('Delete task', 'delete-task', 'trash-2', task.id) + '</td></tr>';
+        '</td><td class="row-actions">' +
+        iconAction('Start Focus', 'start-focus', 'play', task.id) +
+        iconAction('Task drawer', 'open-roadmap-task', 'notebook-pen', task.id) +
+        iconAction('Edit task', 'edit-task', 'pencil', task.id) +
+        iconAction('Delete task', 'delete-task', 'trash-2', task.id) + '</td></tr>' +
+        (expanded ? '<tr class="task-subtask-row"><td colspan="' + colCount + '">' + subtaskManager(task, uiState) + '</td></tr>' : '');
     }).join('') + '</tbody></table></div>';
 }
 
-export function allTasks(data, filters) {
+export function allTasks(data, filters, uiState = {}) {
   return pageHeading('All Tasks', 'Search and filter tasks across your subjects.', { art: '<span class="page-icon tone-lavender">' +
     icon('list-todo') + '</span>' }) +
-    (data.subjects.length ? taskFilters(filters) + '<div id="task-list">' + taskList(data, filters) + '</div>' :
+    (data.subjects.length ? taskFilters(filters) + '<div id="task-list">' + taskList(data, filters, undefined, uiState) + '</div>' :
       empty('book-open', 'Create a subject first', 'Each task belongs to a subject.',
         action('New subject', 'new-subject', { glyph: 'plus', style: 'primary' })));
 }
@@ -164,7 +178,7 @@ export function materialList(items, data, subject, task, { status, drawer = fals
         empty('paperclip', 'No materials yet', 'Add a web link or upload a file.')) + '</section>';
 }
 
-export function subjectPage(data, subject, tab, filters, split) {
+export function subjectPage(data, subject, tab, filters, split, uiState = {}) {
   const nav = ['Tasks', 'Notes', 'Materials'].map(label => {
     const key = label.toLowerCase();
     const glyph = { tasks: 'list-todo', notes: 'notebook-pen', materials: 'paperclip' }[key];
@@ -174,7 +188,7 @@ export function subjectPage(data, subject, tab, filters, split) {
   const controls = action('Edit subject', 'edit-subject', { glyph: 'pencil', id: subject.id });
   const heading = pageHeading(subject.name, subject.description, { art: subjectMark(subject, 'large-mark'), controls });
   const content = {
-    tasks: () => taskFilters(filters, subject.id) + '<div id="task-list">' + taskList(data, filters, subject.id) + '</div>',
+    tasks: () => taskFilters(filters, subject.id) + '<div id="task-list">' + taskList(data, filters, subject.id, uiState) + '</div>',
     notes: () => '<form class="notes-panel" id="notes-form" data-id="' + html(subject.id) +
       '"><label for="subject-notes">Subject notes</label><textarea id="subject-notes" name="notes" rows="12" maxlength="100000" ' +
       'placeholder="Write your notes here. Plain text and Markdown are welcome.">' + html(subject.notes) +
@@ -186,16 +200,23 @@ export function subjectPage(data, subject, tab, filters, split) {
   return heading + '<nav class="tabs" aria-label="Subject views">' + nav + '</nav>' + (split ? '' : content[tab]());
 }
 
-export function taskPage(data, task) {
+export function taskPage(data, task, uiState = {}) {
   const subject = data.subjects.find(item => item.id === task.subjectId);
-  const controls = action('Edit task', 'edit-task', { glyph: 'pencil', id: task.id });
+  const controls = '<div class="page-heading-actions">' +
+    action('Start Focus', 'start-focus', { glyph: 'play', style: 'primary', id: task.id }) +
+    action('Edit task', 'edit-task', { glyph: 'pencil', id: task.id }) + '</div>';
   const detail = (label, value) => '<div><dt>' + label + '</dt><dd>' + value + '</dd></div>';
+  const repeatValue = isRecurring(task)
+    ? '<div class="task-repeat-detail">' + recurrenceBadge(task) + stopRecurrenceButton(task, true) + '</div>'
+    : 'Does not repeat';
   return pageHeading(task.title, '', { art: subjectMark(subject, 'large-mark'), controls }) +
     '<section class="task-summary"><dl class="task-facts">' + detail('Subject', subjectLabel(subject)) +
     detail('Status', statusBadge(task.status)) + detail('Priority', priorityBadge(task.priority)) +
     detail('Start date', html(formatDay(task.startDate))) + detail('Deadline', html(formatDay(task.deadline))) +
     detail('Estimated time', task.estimatedMinutes === null ? '—' : task.estimatedMinutes + ' min') +
-    '</dl><div class="task-notes"><h2>Notes</h2><p>' + html(task.notes || 'No notes yet.') + '</p></div>' +
+    detail('Recurrence', repeatValue) +
+    '</dl><div class="task-subtasks-section">' + subtaskManager(task, uiState, { heading: true }) + '</div>' +
+    '<div class="task-notes"><h2>Notes</h2><p>' + html(task.notes || 'No notes yet.') + '</p></div>' +
     '<div class="task-tags"><h2>Tags</h2>' + tagEditor(task, 'tasks') + '</div></section>' +
     materialList(data.resources.filter(item => item.taskId === task.id), data, subject, task);
 }
@@ -224,6 +245,7 @@ export function tagsPage(data, selected) {
 
 export function settingsPage(settings) {
   const dark = settings.theme === 'dark';
+  const capacity = settings.dailyCapacityMinutes ?? 240;
   return pageHeading('Settings', 'Manage how your workspace looks and back up your data.', {
     art: '<span class="page-icon tone-gray">' + icon('settings') + '</span>',
   }) + '<section class="setting-section"><h2>Appearance</h2><div class="setting-panel"><div class="setting-row">' +
@@ -231,6 +253,13 @@ export function settingsPage(settings) {
     '<div class="segmented" role="group" aria-label="Theme"><button type="button" data-action="set-theme" data-id="light" aria-pressed="' +
     !dark + '">' + icon('sun') + ' Light</button><button type="button" data-action="set-theme" data-id="dark" aria-pressed="' +
     dark + '">' + icon('moon') + ' Dark</button></div></div></div></section>' +
+    '<section class="setting-section"><h2>Planning &amp; workload</h2><div class="setting-panel"><div class="setting-row">' +
+    '<div><h3>Daily workload capacity</h3><p>Target daily study capacity (' + html(durationLabel(capacity)) + ') used by the 7-day Workload Radar.</p></div>' +
+    '<form class="capacity-inline-form" data-capacity-form>' +
+    '<label for="settings-capacity-input" class="sr-only">Daily workload capacity in minutes</label>' +
+    '<input id="settings-capacity-input" name="dailyCapacityMinutes" type="number" min="1" max="1440" step="15" value="' +
+    html(capacity) + '" required><span class="capacity-unit">min</span>' +
+    '<button type="submit" class="button primary compact-btn">Save</button></form></div></div></section>' +
     '<section class="setting-section"><h2>Backup and restore</h2><div class="setting-panel"><div class="setting-row">' +
     '<div><h3>Export workspace</h3><p>Download a JSON backup of your workspace, including study history and uploaded files.</p></div>' +
     action('Export JSON', 'export', { glyph: 'download' }) + '</div><div class="setting-row">' +

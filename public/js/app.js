@@ -2,13 +2,14 @@ import { exportBackup, importBackup, request } from './api.js';
 import { createAnalytics } from './analytics.js';
 import { setupCommands } from './commands.js';
 import { createFocusStudio } from './focus.js';
-import { importForm, materialForm, openEditor, subjectForm, taskForm } from './forms.js';
+import { importForm, materialForm, openEditor, parseTaskForm, subjectForm, taskForm } from './forms.js';
 import { captureBar, createInbox, inboxPage } from './inbox.js';
 import { normalizeTag, readingStatuses } from './knowledge.js';
 import { tagCounts, tagEditor } from './knowledge-ui.js';
 import { createPreview } from './preview.js';
-import { roadmapDrawer, roadmapPage, roadmapTasks } from './roadmap.js';
-import { action, empty, html, icon, iconAction, notify, refreshIcons, subjectMark, subjectUrl } from './ui.js';
+import { roadmapDrawer, roadmapDrawerMeta, roadmapPage, roadmapTasks } from './roadmap.js';
+import { subtaskManager, todayActionCount, todayPage } from './today.js';
+import { action, dateKey, empty, hideToast, html, icon, iconAction, notify, refreshIcons, subjectMark, subjectUrl } from './ui.js';
 import { allTasks, dashboard, materialList, settingsPage, subjectPage, tagsPage, taskList, taskPage } from './views.js';
 
 const main = document.querySelector('main');
@@ -20,12 +21,19 @@ const sidebarButton = document.querySelector('.sidebar-toggle');
 const drawer = document.querySelector('#roadmap-drawer');
 const mobile = matchMedia('(max-width: 900px)');
 const filters = { search: '', status: '', priority: '', readingStatus: '' };
-const roadmap = { subjectId: '', mode: 'auto', view: 'timeline', scale: 'week', adding: false };
+const expandedSubtasks = new Set();
+const uiState = { expandedSubtasks, editingSubtaskId: '', todayRadarDay: '', editingCapacity: false };
+const roadmap = {
+  subjectId: '', mode: 'auto', view: 'timeline', scale: 'week', adding: false,
+  selectedDay: '', expandedSubtasks, editingSubtaskId: '', editingCapacity: false,
+};
 let data;
 let sidebarOpen = false;
 let writes = Promise.resolve();
 let drawerReturnFocus;
 let drawerMaterialMarkup;
+let drawerSubtaskMarkup;
+let drawerMetaMarkup;
 let dragRow;
 let dropRow;
 const focus = createFocusStudio({ main, getData: () => data, mutate, notify });
@@ -45,7 +53,7 @@ function route() {
     catch { return { section, tag: '' }; }
   }
   if (section === 'tasks' && id) return { section: 'task', id };
-  if (['tasks', 'roadmap', 'focus', 'analytics', 'settings', 'inbox'].includes(section)) return { section };
+  if (['today', 'tasks', 'roadmap', 'focus', 'analytics', 'settings', 'inbox'].includes(section)) return { section };
   return { section: 'dashboard' };
 }
 
@@ -85,6 +93,13 @@ function renderChrome(current, crumbs = []) {
   const inboxBadge = document.querySelector('#inbox-count');
   inboxBadge.textContent = data.inbox.length;
   document.querySelector('[data-nav="inbox"]').setAttribute('aria-label', 'Inbox, ' + data.inbox.length + ' items');
+  const todayBadge = document.querySelector('#today-count');
+  if (todayBadge) {
+    const todayTotal = todayActionCount(data);
+    todayBadge.textContent = todayTotal || '';
+    todayBadge.hidden = !todayTotal;
+    document.querySelector('[data-nav="today"]')?.setAttribute('aria-label', 'Today, ' + todayTotal + ' actionable tasks');
+  }
   syncTagOptions(document.activeElement);
   const selectedSubject = current.section === 'task' ?
     data.tasks.find(item => item.id === current.id)?.subjectId : current.id;
@@ -109,11 +124,17 @@ function render() {
   let content;
   let split;
   if (current.section === 'subjects') main.dataset.readingSubject = current.id || '';
+  roadmap.editingSubtaskId = uiState.editingSubtaskId;
+  roadmap.editingCapacity = uiState.editingCapacity;
   switch (current.section) {
+    case 'today':
+      crumbs = [['Today']];
+      content = todayPage(data, uiState);
+      break;
     case 'subjects':
       crumbs = [[subject?.name || 'Subject']];
       split = current.preview && data.resources.find(item => item.id === current.materialId && item.subjectId === current.id && item.type === 'file');
-      content = subject && subjectPage(data, subject, current.tab, filters, split);
+      content = subject && subjectPage(data, subject, current.tab, filters, split, uiState);
       break;
     case 'inbox':
       crumbs = [['Inbox']];
@@ -127,12 +148,12 @@ function render() {
       const parent = data.subjects.find(item => item.id === task?.subjectId);
       crumbs = [['All Tasks', '#/tasks'], [task?.title || 'Task']];
       if (parent) crumbs.splice(1, 0, [parent.name, subjectUrl(parent.id)]);
-      content = task && taskPage(data, task);
+      content = task && taskPage(data, task, uiState);
       break;
     }
     case 'tasks':
       crumbs = [['All Tasks']];
-      content = allTasks(data, filters);
+      content = allTasks(data, filters, uiState);
       break;
     case 'roadmap':
       if (roadmap.subjectId && !data.subjects.some(item => item.id === roadmap.subjectId)) roadmap.subjectId = '';
@@ -227,6 +248,7 @@ function focusSelector(active) {
   }
   if (active.form?.id === 'roadmap-quick-add' && active.name) return '#roadmap-quick-add [name="' + CSS.escape(active.name) + '"]';
   if (active.dataset.toggleTask) return '[data-toggle-task="' + CSS.escape(active.dataset.toggleTask) + '"]';
+  if (active.dataset.toggleSubtask) return '[data-toggle-subtask="' + CSS.escape(active.dataset.toggleSubtask) + '"]';
   return '';
 }
 
@@ -293,9 +315,23 @@ function editTask(task, subjectId) {
     submit: task ? 'Save changes' : 'Create task',
     deleteAction: task && (() => confirmDelete('tasks', task)),
     onSubmit: form => {
-      const fields = Object.fromEntries(form);
-      fields.estimatedMinutes = fields.estimatedMinutes === '' ? null : Number(fields.estimatedMinutes);
-      return save('tasks', task?.id, fields, task ? 'Task saved.' : 'Task created.');
+      const fields = parseTaskForm(form, task);
+      const rollingOver = Boolean(task && task.status !== 'Done' && fields.status === 'Done' && fields.recurrence?.enabled);
+      if (rollingOver) fields.completedDate = dateKey();
+      return mutate(() => request('/tasks' + (task?.id ? '/' + task.id : ''), {
+        method: task?.id ? 'PATCH' : 'POST',
+        body: fields,
+      }), undefined, updated => {
+        if (rollingOver && updated.status === 'Not Started' && updated.deadline) {
+          notify('Completed! Next occurrence scheduled for ' + updated.deadline, false, {
+            label: 'Stop Repeating',
+            action: 'stop-recurrence-done',
+            id: updated.id,
+          });
+        } else {
+          notify(task ? 'Task saved.' : 'Task created.');
+        }
+      });
     },
   });
 }
@@ -390,7 +426,7 @@ function filterTasks() {
   const list = document.querySelector('#task-list');
   if (!list) return;
   const current = route();
-  list.innerHTML = taskList(data, filters, current.section === 'subjects' ? current.id : undefined);
+  list.innerHTML = taskList(data, filters, current.section === 'subjects' ? current.id : undefined, uiState);
   refreshIcons();
 }
 
@@ -411,6 +447,8 @@ function openRoadmapTask(id, opener) {
   const subject = data.subjects.find(item => item.id === task.subjectId);
   drawerReturnFocus = focusSelector(opener);
   drawerMaterialMarkup = undefined;
+  drawerSubtaskMarkup = undefined;
+  drawerMetaMarkup = undefined;
   drawer.dataset.taskId = id;
   drawer.innerHTML = roadmapDrawer(task, subject);
   drawer.showModal();
@@ -423,11 +461,31 @@ function syncRoadmapDrawer() {
   const task = data.tasks.find(item => item.id === drawer.dataset.taskId);
   if (!task) return drawer.close();
   const subject = data.subjects.find(item => item.id === task.subjectId);
+  const titleEl = drawer.querySelector('#roadmap-drawer-title');
+  if (titleEl && titleEl.textContent !== task.title) titleEl.textContent = task.title;
+  const metaContainer = drawer.querySelector('#roadmap-drawer-meta');
+  const metaMarkup = roadmapDrawerMeta(task);
+  if (metaContainer && metaMarkup !== drawerMetaMarkup) {
+    metaContainer.innerHTML = metaMarkup;
+    drawerMetaMarkup = metaMarkup;
+  }
+  const subtaskContainer = drawer.querySelector('#roadmap-subtasks');
+  const subtaskMarkup = subtaskManager(task, uiState, { heading: true });
+  if (subtaskContainer && subtaskMarkup !== drawerSubtaskMarkup) {
+    const addDraft = subtaskContainer.querySelector('.subtask-add-form input[name="title"]')?.value;
+    subtaskContainer.innerHTML = subtaskMarkup;
+    drawerSubtaskMarkup = subtaskMarkup;
+    if (addDraft) {
+      const nextInput = subtaskContainer.querySelector('.subtask-add-form input[name="title"]');
+      if (nextInput) nextInput.value = addDraft;
+    }
+  }
   const items = data.resources.filter(item => item.taskId === task.id);
   const markup = tagEditor(task, 'tasks', '-drawer') + materialList(items, data, subject, task, { drawer: true });
-  if (markup === drawerMaterialMarkup) return;
-  drawer.querySelector('#roadmap-materials').innerHTML = markup;
-  drawerMaterialMarkup = markup;
+  if (markup !== drawerMaterialMarkup) {
+    drawer.querySelector('#roadmap-materials').innerHTML = markup;
+    drawerMaterialMarkup = markup;
+  }
 }
 
 function drawerAttachmentButton() {
@@ -457,6 +515,55 @@ function moveRoadmapTask(id, { offset, anchor, after }) {
   });
 }
 
+function toggleTaskCompletion(taskId, completed) {
+  if (!completed) {
+    return save('tasks', taskId, { status: 'Not Started' }, 'Task reopened.');
+  }
+  return mutate(() => request('/tasks/' + taskId + '/complete', {
+    method: 'POST',
+    body: { completedDate: dateKey() },
+  }), undefined, result => {
+    if (result.rolledOver) {
+      notify('Completed! Next occurrence scheduled for ' + result.nextDate, false, {
+        label: 'Stop Repeating',
+        action: 'stop-recurrence-done',
+        id: taskId,
+      });
+    } else {
+      notify('Task completed.');
+    }
+  });
+}
+
+function updateTodayTopThree(transform, message) {
+  const today = dateKey();
+  const current = [...(data.dailyPlans?.[today]?.topThreeTaskIds ?? [])];
+  const next = transform(current);
+  if (!next) return;
+  return mutate(() => request('/daily-plans/' + today, {
+    method: 'PUT',
+    body: { topThreeTaskIds: next },
+  }), message);
+}
+
+function startTaskFocus(taskId) {
+  const task = data.tasks.find(item => item.id === taskId);
+  if (!task) return;
+  if (drawer.open) drawer.close();
+  const selected = focus.selectTarget(task.subjectId, task.id);
+  if (location.hash !== '#/focus') {
+    location.hash = '#/focus';
+  } else {
+    focus.render();
+  }
+  setTimeout(() => document.querySelector('#focus-primary')?.focus(), 0);
+  if (selected) {
+    notify('Focus Studio ready for "' + task.title + '".');
+  } else {
+    notify('A focus session is already active. Reset timer to switch tasks.');
+  }
+}
+
 const actions = {
   ...focus.actions,
   ...analytics.actions,
@@ -476,6 +583,87 @@ const actions = {
   'new-subject': () => editSubject(),
   'edit-subject': id => editSubject(data.subjects.find(item => item.id === id)),
   'new-task': id => editTask(null, id),
+  'start-focus': id => startTaskFocus(id),
+  'complete-task': id => toggleTaskCompletion(id, true),
+  'stop-recurrence': id => mutate(() => request('/tasks/' + id + '/stop-recurrence', {
+    method: 'POST',
+    body: { markDone: false },
+  }), 'Task will no longer repeat.'),
+  'stop-recurrence-done': id => {
+    hideToast();
+    return mutate(() => request('/tasks/' + id + '/stop-recurrence', {
+      method: 'POST',
+      body: { markDone: true },
+    }), 'Stopped repeating and marked task Done.');
+  },
+  'today-pin': id => updateTodayTopThree(list => {
+    if (list.includes(id) || list.length >= 3) return null;
+    return [...list, id];
+  }, 'Pinned to Today’s Top 3 Priorities.'),
+  'today-unpin': id => updateTodayTopThree(list => list.filter(item => item !== id), 'Removed from Top 3 Priorities.'),
+  'toggle-subtasks': id => {
+    if (expandedSubtasks.has(id)) expandedSubtasks.delete(id);
+    else expandedSubtasks.add(id);
+    if (uiState.editingSubtaskId) uiState.editingSubtaskId = '';
+    render();
+  },
+  'edit-subtask': id => {
+    uiState.editingSubtaskId = id;
+    drawerSubtaskMarkup = undefined;
+    render();
+    const container = drawer.open ? drawer : main;
+    const editInput = container.querySelector('.subtask-edit-form[data-subtask-id="' + CSS.escape(id) + '"] input[name="title"]');
+    editInput?.focus();
+    editInput?.select();
+  },
+  'cancel-edit-subtask': () => {
+    uiState.editingSubtaskId = '';
+    drawerSubtaskMarkup = undefined;
+    render();
+  },
+  'move-subtask-up': compositeId => {
+    const [taskId, subtaskId] = compositeId.split(':');
+    return mutate(() => request('/tasks/' + taskId + '/subtasks/' + subtaskId + '/move', {
+      method: 'PATCH',
+      body: { offset: -1 },
+    }));
+  },
+  'move-subtask-down': compositeId => {
+    const [taskId, subtaskId] = compositeId.split(':');
+    return mutate(() => request('/tasks/' + taskId + '/subtasks/' + subtaskId + '/move', {
+      method: 'PATCH',
+      body: { offset: 1 },
+    }));
+  },
+  'delete-subtask': compositeId => {
+    const [taskId, subtaskId] = compositeId.split(':');
+    return mutate(() => request('/tasks/' + taskId + '/subtasks/' + subtaskId, {
+      method: 'DELETE',
+    }), 'Subtask deleted.');
+  },
+  'radar-select-day': day => {
+    if (route().section === 'today') {
+      uiState.todayRadarDay = uiState.todayRadarDay === day ? '' : day;
+    } else {
+      roadmap.selectedDay = roadmap.selectedDay === day ? '' : day;
+    }
+    render();
+  },
+  'radar-clear-day': () => {
+    uiState.todayRadarDay = '';
+    roadmap.selectedDay = '';
+    render();
+  },
+  'edit-capacity': () => {
+    uiState.editingCapacity = true;
+    render();
+    main.querySelector('#inline-capacity-input')?.focus();
+    main.querySelector('#inline-capacity-input')?.select();
+  },
+  'cancel-edit-capacity': () => {
+    uiState.editingCapacity = false;
+    render();
+  },
   'roadmap-add': () => toggleRoadmapAdd(true),
   'roadmap-cancel-add': () => toggleRoadmapAdd(false),
   'roadmap-mode': value => setRoadmapView('mode', value),
@@ -523,6 +711,8 @@ const actions = {
 window.addEventListener('hashchange', () => {
   sidebarOpen = false;
   roadmap.adding = false;
+  uiState.editingCapacity = false;
+  uiState.editingSubtaskId = '';
   if (drawer.open) drawer.close();
   Object.assign(filters, { search: '', status: '', priority: '' });
   const current = route();
@@ -604,12 +794,42 @@ document.addEventListener('change', async event => {
     filters[target.id.replace('task-', '')] = target.value;
     filterTasks();
   }
+  if (target.matches('[data-today-pin]')) {
+    const taskId = target.value;
+    if (!taskId) return;
+    target.disabled = true;
+    try {
+      await updateTodayTopThree(list => (list.includes(taskId) || list.length >= 3 ? null : [...list, taskId]),
+        'Pinned to Today’s Top 3 Priorities.');
+    } catch (error) {
+      target.value = '';
+      target.disabled = false;
+      notify(error.message, true);
+    }
+    return;
+  }
+  if (target.dataset.toggleSubtask) {
+    const subtaskId = target.dataset.toggleSubtask;
+    const taskId = target.dataset.taskId;
+    const done = target.checked;
+    target.disabled = true;
+    try {
+      await mutate(() => request('/tasks/' + taskId + '/subtasks/' + subtaskId, {
+        method: 'PATCH',
+        body: { done },
+      }));
+    } catch (error) {
+      target.checked = !done;
+      target.disabled = false;
+      notify(error.message, true);
+    }
+    return;
+  }
   if (!target.dataset.toggleTask) return;
   const completed = target.checked;
   target.disabled = true;
   try {
-    await save('tasks', target.dataset.toggleTask, { status: completed ? 'Done' : 'Not Started' },
-      completed ? 'Task completed.' : 'Task reopened.');
+    await toggleTaskCompletion(target.dataset.toggleTask, completed);
   } catch (error) {
     target.checked = !completed;
     target.disabled = false;
@@ -725,6 +945,75 @@ async function saveRoadmapNotes(form) {
 }
 
 document.addEventListener('submit', async event => {
+  if (event.target.matches('.subtask-add-form')) {
+    event.preventDefault();
+    const form = event.target;
+    const taskId = form.dataset.taskId;
+    const title = form.elements.title.value.trim();
+    if (!title || form.dataset.saving) return;
+    const inDrawer = drawer.contains(form);
+    form.dataset.saving = 'true';
+    try {
+      await mutate(() => request('/tasks/' + taskId + '/subtasks', {
+        method: 'POST',
+        body: { title },
+      }), 'Subtask added.', () => {
+        if (inDrawer) {
+          const input = drawer.querySelector('.subtask-add-form input[name="title"]');
+          if (input) input.value = '';
+        }
+      });
+      const scope = inDrawer ? drawer : main;
+      scope.querySelector('.subtask-add-form[data-task-id="' + CSS.escape(taskId) + '"] input[name="title"]')?.focus();
+    } catch (error) {
+      notify(error.message, true);
+    } finally {
+      delete form.dataset.saving;
+    }
+    return;
+  }
+  if (event.target.matches('.subtask-edit-form')) {
+    event.preventDefault();
+    const form = event.target;
+    const { taskId, subtaskId } = form.dataset;
+    const title = form.elements.title.value.trim();
+    if (!title || form.dataset.saving) return;
+    form.dataset.saving = 'true';
+    try {
+      await mutate(() => request('/tasks/' + taskId + '/subtasks/' + subtaskId, {
+        method: 'PATCH',
+        body: { title },
+      }), 'Subtask saved.', () => {
+        uiState.editingSubtaskId = '';
+        drawerSubtaskMarkup = undefined;
+      });
+    } catch (error) {
+      notify(error.message, true);
+    } finally {
+      delete form.dataset.saving;
+    }
+    return;
+  }
+  if (event.target.matches('[data-capacity-form]')) {
+    event.preventDefault();
+    const form = event.target;
+    const dailyCapacityMinutes = Number(form.elements.dailyCapacityMinutes.value);
+    if (form.dataset.saving) return;
+    form.dataset.saving = 'true';
+    try {
+      await mutate(() => request('/settings/capacity', {
+        method: 'PATCH',
+        body: { dailyCapacityMinutes },
+      }), 'Daily capacity saved.', () => {
+        uiState.editingCapacity = false;
+      });
+    } catch (error) {
+      notify(error.message, true);
+    } finally {
+      delete form.dataset.saving;
+    }
+    return;
+  }
   if (event.target.matches('.tag-editor')) {
     event.preventDefault();
     try {

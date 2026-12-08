@@ -1,4 +1,5 @@
 import { fallbackIcons } from './icons.js';
+import { isRecurring, recurrenceSummary } from './planner.js';
 
 export const statuses = ['Not Started', 'In Progress', 'Done'];
 export const priorities = ['Low', 'Medium', 'High'];
@@ -35,18 +36,26 @@ export function refreshIcons() {
 }
 
 let toastTimer;
-export function notify(message, failed = false) {
+export function hideToast() {
   const toast = document.querySelector('#toast');
-  toast.innerHTML = icon(failed ? 'circle-alert' : 'circle-check') + '<span>' + html(message) + '</span>';
+  if (!toast) return;
+  clearTimeout(toastTimer);
+  toast.hidePopover?.();
+  toast.hidden = true;
+}
+
+export function notify(message, failed = false, toastAction = null) {
+  const toast = document.querySelector('#toast');
+  const button = toastAction ? '<button type="button" class="toast-action" data-action="' + html(toastAction.action) + '"' +
+    (toastAction.id ? ' data-id="' + html(toastAction.id) + '"' : '') + '>' + html(toastAction.label) + '</button>' : '';
+  toast.innerHTML = icon(failed ? 'circle-alert' : 'circle-check') + '<span>' + html(message) + '</span>' + button;
   toast.classList.toggle('toast-error', failed);
+  toast.classList.toggle('toast-interactive', Boolean(toastAction));
   toast.hidden = false;
   toast.showPopover?.();
   refreshIcons();
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    toast.hidePopover?.();
-    toast.hidden = true;
-  }, failed ? 6500 : 3200);
+  toastTimer = setTimeout(hideToast, failed || toastAction ? 6500 : 3200);
 }
 
 export function subjectMark(subject, size = '') {
@@ -112,4 +121,12 @@ export function priorityBadge(priority) {
 export function statusBadge(status) {
   const name = { 'Not Started': 'waiting', 'In Progress': 'progress', Done: 'done' }[status];
   return '<span class="badge task-' + html(name) + '"><span class="badge-dot"></span>' + html(status) + '</span>';
+}
+
+export function recurrenceBadge(task, compact = false) {
+  if (!isRecurring(task)) return '';
+  const summary = recurrenceSummary(task.recurrence);
+  const label = compact ? ({ daily: 'Daily', weekdays: 'Weekdays', weekly: 'Weekly' }[task.recurrence.frequency] || 'Repeats') : summary;
+  return '<span class="badge repeat-badge" title="Repeats: ' + html(summary) + '">' +
+    icon('repeat') + '<span>' + html(label) + '</span></span>';
 }

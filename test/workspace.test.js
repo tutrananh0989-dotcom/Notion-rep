@@ -228,3 +228,97 @@ test('Inbox filing, tag normalization and reading status round-trip with uploade
   await api('DELETE', '/inbox/' + inboxFile.id, 204);
   assert.equal((await readdir(path.join(directory, 'uploads'))).length, 1);
 });
+
+test('dailyPlans, capacity settings, subtasks, and recurring task rollover persist atomically and migrate legacy files', async () => {
+  // Verify sample workspace includes subtasks, >= 2 recurring tasks, dailyCapacityMinutes, and varied durations
+  const sample = await api('POST', '/workspace/sample', 200, { confirm: true });
+  assert.equal(sample.settings.dailyCapacityMinutes, 240);
+  assert.ok(sample.tasks.filter(task => task.subtasks.length > 0).length >= 3);
+  assert.ok(sample.tasks.filter(task => task.recurrence?.enabled).length >= 2);
+  assert.ok(new Set(sample.tasks.map(task => task.estimatedMinutes)).size >= 4);
+
+  // Test legacy migration when dailyPlans, dailyCapacityMinutes, subtasks, and recurrence are missing
+  const pathToWorkspace = path.join(directory, 'workspace.json');
+  const legacy = JSON.parse(await readFile(pathToWorkspace, 'utf8'));
+  delete legacy.dailyPlans;
+  delete legacy.settings.dailyCapacityMinutes;
+  for (const task of legacy.tasks) {
+    delete task.subtasks;
+    delete task.recurrence;
+  }
+  await stopServer();
+  await writeFile(pathToWorkspace, JSON.stringify(legacy));
+  await startServer();
+  const migrated = await api('GET', '/workspace', 200);
+  assert.deepEqual(migrated.dailyPlans, {});
+  assert.equal(migrated.settings.dailyCapacityMinutes, 240);
+  assert.ok(migrated.tasks.every(task => Array.isArray(task.subtasks) && task.subtasks.length === 0 && task.recurrence === null));
+
+  // Capacity settings endpoint & validation
+  await api('PATCH', '/settings/capacity', 400, { dailyCapacityMinutes: 0 });
+  await api('PATCH', '/settings/capacity', 400, { dailyCapacityMinutes: 2000 });
+  const updatedSettings = await api('PATCH', '/settings/capacity', 200, { dailyCapacityMinutes: 180 });
+  assert.equal(updatedSettings.dailyCapacityMinutes, 180);
+
+  // Daily plans endpoint, max-3 enforcement, and deletion pruning
+  const [t1, t2, t3, t4] = migrated.tasks;
+  await api('PUT', '/daily-plans/not-a-date', 400, { topThreeTaskIds: [] });
+  await api('PUT', '/daily-plans/2026-12-09', 400, { topThreeTaskIds: [t1.id, t2.id, t3.id, t4.id] });
+  await api('PUT', '/daily-plans/2026-12-09', 400, { topThreeTaskIds: [t1.id, t1.id] });
+  await api('PUT', '/daily-plans/2026-12-09', 400, { topThreeTaskIds: ['missing-task'] });
+  const plan = await api('PUT', '/daily-plans/2026-12-09', 200, { topThreeTaskIds: [t1.id, t2.id, t3.id] });
+  assert.deepEqual(plan, { date: '2026-12-09', topThreeTaskIds: [t1.id, t2.id, t3.id] });
+  assert.deepEqual(await api('GET', '/daily-plans/2026-12-09', 200), plan);
+  await api('DELETE', '/tasks/' + t2.id, 204);
+  assert.deepEqual((await api('GET', '/daily-plans/2026-12-09', 200)).topThreeTaskIds, [t1.id, t3.id]);
+
+  // Subtasks CRUD and reordering
+  const subA = await api('POST', '/tasks/' + t1.id + '/subtasks', 201, { title: '  Outline sections  ' });
+  const subB = await api('POST', '/tasks/' + t1.id + '/subtasks', 201, { title: 'Draft intro', done: true });
+  const subC = await api('POST', '/tasks/' + t1.id + '/subtasks', 201, { title: 'Polish conclusion' });
+  assert.equal(subA.title, 'Outline sections');
+  assert.equal(subA.done, false);
+  const editedSubA = await api('PATCH', '/tasks/' + t1.id + '/subtasks/' + subA.id, 200, { title: 'Outline all sections', done: true });
+  assert.equal(editedSubA.title, 'Outline all sections');
+  assert.equal(editedSubA.done, true);
+  const movedList = await api('PATCH', '/tasks/' + t1.id + '/subtasks/' + subC.id + '/move', 200, { offset: -1 });
+  assert.deepEqual(movedList.map(s => s.id), [subA.id, subC.id, subB.id]);
+  const orderedList = await api('PATCH', '/tasks/' + t1.id + '/subtasks/order', 200, { subtaskIds: [subB.id, subA.id, subC.id] });
+  assert.deepEqual(orderedList.map(s => s.id), [subB.id, subA.id, subC.id]);
+  await api('DELETE', '/tasks/' + t1.id + '/subtasks/' + subC.id, 204);
+  assert.equal((await api('GET', '/tasks/' + t1.id, 200)).subtasks.length, 2);
+
+  // Recurring task creation, rollover on completion, subtask reset, and stop repeating
+  const recurring = await api('POST', '/tasks', 201, {
+    subjectId: migrated.subjects[0].id,
+    title: 'Weekday flashcards',
+    startDate: '2026-12-11',
+    deadline: '2026-12-11',
+    estimatedMinutes: 30,
+    subtasks: [{ title: 'Deck A', done: true }, { title: 'Deck B', done: true }],
+    recurrence: { enabled: true, frequency: 'weekdays' },
+  });
+  assert.equal(recurring.recurrence.frequency, 'weekdays');
+
+  const rolled = await api('POST', '/tasks/' + recurring.id + '/complete', 200, { completedDate: '2026-12-11' });
+  assert.equal(rolled.rolledOver, true);
+  assert.equal(rolled.nextDate, '2026-12-14');
+  assert.equal(rolled.task.status, 'Not Started');
+  assert.equal(rolled.task.startDate, '2026-12-14');
+  assert.equal(rolled.task.deadline, '2026-12-14');
+  assert.equal(rolled.task.recurrence.lastCompletedDate, '2026-12-11');
+  assert.ok(rolled.task.subtasks.every(s => s.done === false));
+
+  // Backup export & import preserves dailyPlans, subtasks, recurrence, and dailyCapacityMinutes
+  const backup = await api('GET', '/export', 200);
+  const restored = await api('POST', '/import', 200, backup);
+  assert.equal(restored.settings.dailyCapacityMinutes, 180);
+  assert.deepEqual(restored.dailyPlans['2026-12-09'].topThreeTaskIds, [t1.id, t3.id]);
+  const restoredRecurring = restored.tasks.find(item => item.id === recurring.id);
+  assert.equal(restoredRecurring.recurrence.lastCompletedDate, '2026-12-11');
+
+  // Stop repeating permanently
+  const stopped = await api('POST', '/tasks/' + recurring.id + '/stop-recurrence', 200, { markDone: true });
+  assert.equal(stopped.recurrence, null);
+  assert.equal(stopped.status, 'Done');
+});

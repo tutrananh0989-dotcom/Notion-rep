@@ -1,6 +1,12 @@
 import { quickTaskForm } from './forms.js';
+import { taskDailyMinutes, taskTouchesDay } from './planner.js';
 import { sequenceTasks } from './roadmap-order.js';
-import { action, colors, dateKey, empty, formatDay, html, icon, iconAction, option, priorityBadge, statusBadge, subjectMark } from './ui.js';
+import { durationLabel } from './study.js';
+import { stopRecurrenceButton, subtaskManager, subtaskProgressPill, workloadRadar } from './today.js';
+import {
+  action, colors, dateKey, empty, formatDay, html, icon, iconAction, option,
+  priorityBadge, recurrenceBadge, statusBadge, subjectMark,
+} from './ui.js';
 import { pageHeading, taskCheckbox } from './views.js';
 
 export function roadmapTasks(data, subjectId, manual) {
@@ -48,18 +54,27 @@ function moveControls(task, index, count, manual) {
     (index < count - 1 ? iconAction('Move down ' + task.title, 'roadmap-move-down', 'chevron-down', task.id) : '') + '</div>';
 }
 
-function timeline(tasks, subjects, counts, today, manual) {
+function timeline(tasks, subjects, counts, today, manual, state) {
   return '<ol class="roadmap-steps" role="list" aria-label="Roadmap steps">' + tasks.map((task, index) => {
     const { links, files } = counts.get(task.id) ?? { links: 0, files: 0 };
     const attachmentLabel = links + (links === 1 ? ' link' : ' links') + ', ' + files + (files === 1 ? ' file' : ' files');
+    const expanded = Boolean(state.expandedSubtasks?.has(task.id));
+    const share = state.selectedDay ? taskDailyMinutes(task, state.selectedDay) : null;
+    const durationChip = state.selectedDay
+      ? (share ? '<span>' + icon('clock') + durationLabel(share) + '/day</span>' : '')
+      : (task.estimatedMinutes ? '<span>' + icon('clock') + durationLabel(task.estimatedMinutes) + '</span>' : '');
     return '<li class="roadmap-step" data-roadmap-row="' + html(task.id) + '"><span class="roadmap-step-number" aria-hidden="true">' +
-      (index + 1) + '</span><article class="roadmap-card"><div class="roadmap-card-copy"><div class="roadmap-card-title">' +
-      '<h2><span class="sr-only">Step ' + (index + 1) + '. </span>' + taskButton(task) + '</h2>' + dueBadge(task.deadline, today) +
+      (index + 1) + '</span><article class="roadmap-card roadmap-card-stack"><div class="roadmap-card-row"><div class="roadmap-card-copy"><div class="roadmap-card-title">' +
+      '<h2><span class="sr-only">Step ' + (index + 1) + '. </span>' + taskButton(task) + '</h2>' +
+      dueBadge(task.deadline, today) + recurrenceBadge(task, true) +
       '</div><div class="roadmap-meta">' + subjectBadge(subjects.get(task.subjectId)) +
-      '<span>' + icon('calendar-days') + html(dateRange(task)) + '</span>' + priorityBadge(task.priority) +
+      '<span>' + icon('calendar-days') + html(dateRange(task)) + '</span>' + durationChip + priorityBadge(task.priority) +
       '<span title="' + attachmentLabel + '">' + icon('paperclip') + '<span class="sr-only">Attachments, </span>' +
-      attachmentLabel + '</span></div></div><div class="roadmap-card-actions"><label class="roadmap-status">' +
-      taskCheckbox(task) + statusBadge(task.status) + '</label>' + moveControls(task, index, tasks.length, manual) + '</div></article></li>';
+      attachmentLabel + '</span>' + subtaskProgressPill(task, expanded) +
+      '</div></div><div class="roadmap-card-actions"><label class="roadmap-status">' +
+      taskCheckbox(task) + statusBadge(task.status) + '</label>' +
+      moveControls(task, index, tasks.length, manual && !state.selectedDay) + '</div></div>' +
+      (expanded ? subtaskManager(task, state) : '') + '</article></li>';
   }).join('') + '</ol>';
 }
 
@@ -132,8 +147,10 @@ function gantt(tasks, subjects, today, state) {
       '<span class="roadmap-no-dates">No dates</span>';
     return '<div class="roadmap-gantt-row" data-roadmap-row="' + html(task.id) + '"><div class="roadmap-gantt-label">' +
       taskCheckbox(task) + '<div class="roadmap-gantt-copy">' + taskButton(task, 'roadmap-gantt-title') +
-      '<div class="roadmap-gantt-meta">' + subjectBadge(subject) + dueBadge(task.deadline, today) + '</div></div>' +
-      moveControls(task, index, tasks.length, state.mode === 'manual') + '</div><div class="roadmap-gantt-track">' + bar + '</div></div>';
+      '<div class="roadmap-gantt-meta">' + subjectBadge(subject) + dueBadge(task.deadline, today) +
+      recurrenceBadge(task, true) + subtaskProgressPill(task, false, { allowEmpty: false }) + '</div></div>' +
+      moveControls(task, index, tasks.length, state.mode === 'manual' && !state.selectedDay) +
+      '</div><div class="roadmap-gantt-track">' + bar + '</div></div>';
   }).join('');
   return '<div id="roadmap-gantt" class="roadmap-gantt" role="region" aria-label="' + (weekly ? 'Weekly' : 'Monthly') +
     ' Gantt chart" tabindex="0" data-scroll-key="' + html(state.subjectId + '/' + state.scale) +
@@ -155,17 +172,30 @@ export function roadmapPage(data, state) {
   const toolbar = '<div class="roadmap-tools"><div class="filter-select"><select id="roadmap-subject" aria-label="Roadmap subject">' +
     subjectOptions + '</select></div>' + segments('Roadmap order', 'roadmap-mode', state.mode, [['auto', 'Auto-sequenced'], ['manual', 'Manual']]) +
     '<div class="roadmap-layout">' + segments('Roadmap view', 'roadmap-view', state.view, [['timeline', 'Timeline'], ['gantt', 'Gantt']]) + '</div></div>';
-  const tasks = roadmapTasks(data, state.subjectId, state.mode === 'manual');
+  const allActiveTasks = roadmapTasks(data, state.subjectId, state.mode === 'manual');
+  const radar = workloadRadar(data, {
+    selectedDay: state.selectedDay,
+    editingCapacity: state.editingCapacity,
+    subjectId: state.subjectId,
+  });
+  const tasks = state.selectedDay
+    ? allActiveTasks.filter(task => taskTouchesDay(task, state.selectedDay))
+    : allActiveTasks;
   const form = state.adding ? quickTaskForm(data.subjects, state.subjectId) : '';
-  if (!tasks.length) return header + toolbar + form + empty('route', 'No active tasks', 'New and in-progress tasks appear here.');
+  if (!allActiveTasks.length) return header + radar + toolbar + form + empty('route', 'No active tasks', 'New and in-progress tasks appear here.');
+  if (!tasks.length) {
+    return header + radar + toolbar + form + empty('calendar-days', 'No tasks scheduled on ' + formatDay(state.selectedDay),
+      'Choose another day on the Workload Radar or clear the day filter.',
+      action('Clear day filter', 'radar-clear-day'));
+  }
 
   const subjects = new Map(data.subjects.map(subject => [subject.id, subject]));
   const today = dateKey();
-  const help = state.mode === 'manual' && tasks.length > 1 ? 'Drag a task or use its move buttons to reorder.' : '';
+  const help = state.mode === 'manual' && !state.selectedDay && tasks.length > 1 ? 'Drag a task or use its move buttons to reorder.' : '';
   const ganttView = state.view === 'gantt';
   const subbar = help || ganttView ? '<div class="roadmap-subbar"><p>' + help + '</p>' +
     (ganttView ? segments('Gantt scale', 'roadmap-scale', state.scale, [['week', 'Weekly'], ['month', 'Monthly']]) : '') + '</div>' : '';
-  if (ganttView) return header + toolbar + form + subbar + gantt(tasks, subjects, today, state);
+  if (ganttView) return header + radar + toolbar + form + subbar + gantt(tasks, subjects, today, state);
 
   const counts = new Map();
   for (const item of data.resources) {
@@ -174,15 +204,26 @@ export function roadmapPage(data, state) {
     count[item.type === 'file' ? 'files' : 'links']++;
     counts.set(item.taskId, count);
   }
-  return header + toolbar + form + subbar + timeline(tasks, subjects, counts, today, state.mode === 'manual');
+  return header + radar + toolbar + form + subbar + timeline(tasks, subjects, counts, today, state.mode === 'manual', state);
+}
+
+export function roadmapDrawerMeta(task) {
+  return statusBadge(task.status) + priorityBadge(task.priority) +
+    '<span>' + icon('calendar-days') + html(dateRange(task)) + '</span>' +
+    (task.estimatedMinutes ? '<span>' + icon('clock') + durationLabel(task.estimatedMinutes) + '</span>' : '') +
+    recurrenceBadge(task) + stopRecurrenceButton(task, true);
 }
 
 export function roadmapDrawer(task, subject) {
   return '<div class="roadmap-drawer-content"><header class="roadmap-drawer-header">' + subjectBadge(subject) +
+    '<div class="roadmap-drawer-tools">' +
+    '<button type="button" class="button compact-btn" data-action="start-focus" data-id="' + html(task.id) + '">' +
+    icon('play') + '<span>Start Focus</span></button>' +
+    iconAction('Edit task', 'edit-task', 'pencil', task.id) +
     '<button type="button" class="icon-button" data-action="close-roadmap-task" aria-label="Close task details" autofocus>' +
-    icon('x') + '</button></header><h2 id="roadmap-drawer-title">' + html(task.title) + '</h2>' +
-    '<div class="roadmap-meta roadmap-drawer-meta">' + statusBadge(task.status) + priorityBadge(task.priority) +
-    '<span>' + icon('calendar-days') + html(dateRange(task)) + '</span></div>' +
+    icon('x') + '</button></div></header><h2 id="roadmap-drawer-title">' + html(task.title) + '</h2>' +
+    '<div id="roadmap-drawer-meta" class="roadmap-meta roadmap-drawer-meta">' + roadmapDrawerMeta(task) + '</div>' +
+    '<div id="roadmap-subtasks" class="roadmap-drawer-subtasks"></div>' +
     '<form id="roadmap-notes" class="roadmap-notes field"><label for="roadmap-task-notes">Notes</label>' +
     '<textarea id="roadmap-task-notes" name="notes" maxlength="100000" rows="7" placeholder="Add notes or a checklist">' +
     html(task.notes) + '</textarea><div class="roadmap-form-actions"><p role="status" class="roadmap-notes-feedback"></p>' +
