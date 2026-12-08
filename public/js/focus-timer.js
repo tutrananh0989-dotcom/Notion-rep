@@ -35,7 +35,7 @@ function restoreTimer() {
   return { state: { ...initial }, pending: [] };
 }
 
-export function createStudyTimer({ paint, onLog, notify }) {
+export function createStudyTimer({ paint, onLog, onComplete, notify }) {
   const { state, pending } = restoreTimer();
   let audio;
   let active = false;
@@ -68,6 +68,7 @@ export function createStudyTimer({ paint, onLog, notify }) {
     return {
       id: state.id, date: studyDate(at), durationMinutes: minutes, subjectId: state.subjectId,
       taskId: state.taskId || null, method: state.method, timestamp: new Date(at).toISOString(),
+      summary: '', focusRating: null,
     };
   }
 
@@ -122,10 +123,15 @@ export function createStudyTimer({ paint, onLog, notify }) {
     const length = phaseLength(state);
     if (state.startedAt !== null && timerReading(state, now).elapsed >= length) {
       const end = state.startedAt + (length - state.elapsed);
-      if (state.phase === 'focus') pending.push(entry(end, length / minuteMs));
+      let completedRecord = null;
+      if (state.phase === 'focus') {
+        completedRecord = entry(end, length / minuteMs);
+        pending.push(completedRecord);
+      }
       advance(true);
       persist();
       chime();
+      if (completedRecord) onComplete?.({ ...completedRecord });
     }
     paint(state, timerReading(state, now));
     void flush(now);
@@ -166,13 +172,21 @@ export function createStudyTimer({ paint, onLog, notify }) {
       case 'finish': {
         if (state.method !== 'flowtime' || !state.id) return;
         const minutes = Math.floor(timerReading(state, now).elapsed / minuteMs);
+        let completedRecord = null;
         if (minutes >= 1) {
-          pending.push(entry(now, minutes));
+          completedRecord = entry(now, minutes);
+          pending.push(completedRecord);
           chime();
         } else {
           notify('Study for at least one minute to log a stopwatch session.');
         }
         resetPhase();
+        if (completedRecord) {
+          persist();
+          tick(now);
+          onComplete?.({ ...completedRecord });
+          return;
+        }
         break;
       }
     }
@@ -182,6 +196,13 @@ export function createStudyTimer({ paint, onLog, notify }) {
 
   return {
     state, configure, control, tick,
+    annotatePending(id, fields) {
+      const target = pending.find(record => record.id === id);
+      if (!target) return false;
+      Object.assign(target, fields);
+      persist();
+      return true;
+    },
     useWorkspace(id) {
       if (state.workspaceId === id) return;
       if (state.workspaceId) {

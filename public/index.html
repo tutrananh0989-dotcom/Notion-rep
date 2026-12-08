@@ -67,6 +67,33 @@
         <button type="button" class="button primary" data-action="focus-quote-add"><i data-lucide="plus" aria-hidden="true"></i> Add quote</button>
       </footer>
     </dialog>
+    <dialog id="focus-checkin-dialog" aria-labelledby="focus-checkin-heading">
+      <form id="focus-checkin-form" class="editor-form">
+        <header class="dialog-header">
+          <div>
+            <h2 id="focus-checkin-heading">Session Check-in</h2>
+            <p id="focus-checkin-meta" class="study-muted"></p>
+          </div>
+          <button type="button" class="icon-button" data-action="focus-checkin-skip" aria-label="Skip check-in"><i data-lucide="x" aria-hidden="true"></i></button>
+        </header>
+        <div class="dialog-body focus-checkin-body">
+          <div class="field full-field">
+            <label for="checkin-summary">What did you accomplish?</label>
+            <input id="checkin-summary" name="summary" type="text" maxlength="280" placeholder="e.g. Finished chapter summary and solved 3 exercises" autocomplete="off" autofocus>
+          </div>
+          <fieldset class="focus-rating-field full-field">
+            <legend>Focus quality (optional)</legend>
+            <div id="focus-checkin-ratings" class="focus-rating-group" role="group" aria-label="Focus quality rating from 1 to 5"></div>
+          </fieldset>
+          <p id="focus-checkin-parking-hint" class="focus-checkin-hint full-field" hidden></p>
+          <p id="focus-checkin-error" class="form-error full-field" role="alert" hidden></p>
+        </div>
+        <footer class="dialog-footer">
+          <button type="button" class="button" data-action="focus-checkin-skip">Skip</button>
+          <button type="submit" class="button primary">Save Check-in</button>
+        </footer>
+      </form>
+    </dialog>
     <dialog id="editor" aria-labelledby="dialog-heading"></dialog>
     <datalist id="workspace-tags"></datalist>
     <dialog id="command-palette" aria-label="Command palette">

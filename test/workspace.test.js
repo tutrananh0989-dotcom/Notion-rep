@@ -322,3 +322,96 @@ test('dailyPlans, capacity settings, subtasks, and recurring task rollover persi
   assert.equal(stopped.recurrence, null);
   assert.equal(stopped.status, 'Done');
 });
+
+test('Focus Studio upgrades: parkingLot, ambientVolumes, and session check-ins migrate and persist atomically', async () => {
+  const sample = await api('POST', '/workspace/sample', 200, { confirm: true });
+  assert.deepEqual(sample.parkingLot, []);
+  assert.deepEqual(sample.settings.ambientVolumes, { brownNoise: 0, rain: 0, whiteNoise: 0 });
+  assert.ok(sample.studySessions.every(item => typeof item.summary === 'string' && (item.focusRating === null || (item.focusRating >= 1 && item.focusRating <= 5))));
+
+  // Simulate legacy workspace.json missing parkingLot, ambientVolumes, and session summary/focusRating
+  const pathToWorkspace = path.join(directory, 'workspace.json');
+  const legacy = JSON.parse(await readFile(pathToWorkspace, 'utf8'));
+  delete legacy.parkingLot;
+  delete legacy.settings.ambientVolumes;
+  for (const session of legacy.studySessions) {
+    delete session.summary;
+    delete session.focusRating;
+  }
+  await stopServer();
+  await writeFile(pathToWorkspace, JSON.stringify(legacy));
+  await startServer();
+  const migrated = await api('GET', '/workspace', 200);
+  assert.deepEqual(migrated.parkingLot, []);
+  assert.deepEqual(migrated.settings.ambientVolumes, { brownNoise: 0, rain: 0, whiteNoise: 0 });
+  assert.ok(migrated.studySessions.every(item => item.summary === '' && item.focusRating === null));
+
+  // Ambient volumes validation & persistence
+  await api('PATCH', '/settings', 400, { ambientVolumes: 'loud' });
+  await api('PATCH', '/settings', 400, { ambientVolumes: { rain: 120 } });
+  await api('PATCH', '/settings', 400, { ambientVolumes: { brownNoise: -5 } });
+  const updatedSettings = await api('PATCH', '/settings', 200, { ambientVolumes: { brownNoise: 40, rain: 65 } });
+  assert.deepEqual(updatedSettings.ambientVolumes, { brownNoise: 40, rain: 65, whiteNoise: 0 });
+  const updatedTheme = await api('PATCH', '/settings', 200, { theme: 'dark' });
+  assert.deepEqual(updatedTheme.ambientVolumes, { brownNoise: 40, rain: 65, whiteNoise: 0 });
+
+  // Parking Lot CRUD + Send to Inbox
+  await api('POST', '/parking-lot', 400, { text: '   ' });
+  await api('DELETE', '/parking-lot', 400);
+  const thoughtA = await api('POST', '/parking-lot', 201, { text: '  Email advisor about lab hours  ' });
+  assert.equal(thoughtA.text, 'Email advisor about lab hours');
+  assert.equal(thoughtA.resolved, false);
+  const thoughtB = await api('POST', '/parking-lot', 201, { text: 'https://example.com/focus-article' });
+  const thoughtC = await api('POST', '/parking-lot', 201, { text: 'Buy notebook refills' });
+
+  const resolvedA = await api('PATCH', '/parking-lot/' + thoughtA.id, 200, { resolved: true });
+  assert.equal(resolvedA.resolved, true);
+
+  const movedB = await api('POST', '/parking-lot/' + thoughtB.id + '/send-to-inbox', 201);
+  assert.equal(movedB.inboxItem.type, 'link');
+  assert.equal(movedB.inboxItem.url, 'https://example.com/focus-article');
+  assert.equal(movedB.removedId, thoughtB.id);
+
+  await api('DELETE', '/parking-lot/' + thoughtC.id, 204);
+  const remainingLot = await api('GET', '/parking-lot', 200);
+  assert.deepEqual(remainingLot.map(item => item.id), [thoughtA.id]);
+
+  // Study session check-in PATCH + validation
+  const subjectId = migrated.subjects[0].id;
+  const session = await api('POST', '/study-sessions', 201, {
+    id: 'checkin-session',
+    subjectId,
+    taskId: null,
+    date: '2026-12-09',
+    durationMinutes: 25,
+    method: 'pomodoro',
+    timestamp: '2026-12-09T10:00:00Z',
+  });
+  assert.equal(session.summary, '');
+  assert.equal(session.focusRating, null);
+
+  await api('PATCH', '/study-sessions/' + session.id, 400, {});
+  await api('PATCH', '/study-sessions/' + session.id, 400, { focusRating: 6 });
+  await api('PATCH', '/study-sessions/' + session.id, 400, { focusRating: 0 });
+  await api('PATCH', '/study-sessions/unknown', 404, { summary: 'Test' });
+  const checkedIn = await api('PATCH', '/study-sessions/' + session.id, 200, {
+    summary: '  Finished binary tree traversal notes  ',
+    focusRating: 5,
+  });
+  assert.equal(checkedIn.summary, 'Finished binary tree traversal notes');
+  assert.equal(checkedIn.focusRating, 5);
+
+  // Backup export & import round-trip preserves parkingLot, ambientVolumes, and session check-ins
+  const backup = await api('GET', '/export', 200);
+  const restored = await api('POST', '/import', 200, backup);
+  assert.deepEqual(restored.settings.ambientVolumes, { brownNoise: 40, rain: 65, whiteNoise: 0 });
+  assert.equal(restored.parkingLot.length, 1);
+  assert.equal(restored.parkingLot[0].resolved, true);
+  const restoredSession = restored.studySessions.find(item => item.id === 'checkin-session');
+  assert.equal(restoredSession.summary, 'Finished binary tree traversal notes');
+  assert.equal(restoredSession.focusRating, 5);
+
+  // Clear archived parking lot items
+  await api('DELETE', '/parking-lot?resolved=true', 204);
+  assert.deepEqual(await api('GET', '/parking-lot', 200), []);
+});

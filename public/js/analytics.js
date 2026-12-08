@@ -133,6 +133,13 @@ function distribution(sessions, subjects, range) {
     }).join('') + '</ul>' : '<p class="study-muted">Study time will appear here when you log a session.</p>') + '</section>';
 }
 
+function focusRatingBadge(rating) {
+  if (!Number.isSafeInteger(rating) || rating < 1 || rating > 5) return '';
+  const tone = rating >= 4 ? 'rating-high' : rating === 3 ? 'rating-mid' : 'rating-low';
+  return '<span class="badge session-rating ' + tone + '" title="Focus quality: ' + rating + ' out of 5" aria-label="Focus quality ' + rating + ' out of 5">' +
+    icon('star') + '<span>' + rating + '/5</span></span>';
+}
+
 function sessionLog(sessions, subjects, tasks, selected) {
   const heading = selected ? dateLabel(selected) : 'Recent sessions';
   const sorted = sessions.filter(record => !selected || record.date === selected).sort((a, b) =>
@@ -143,10 +150,14 @@ function sessionLog(sessions, subjects, tasks, selected) {
     (visible.length ? '<ul class="study-session-list">' + visible.map(record => {
       const subject = subjects.get(record.subjectId);
       const task = record.taskId && tasks.get(record.taskId);
-      return '<li>' + (subject ? subjectMark(subject, 'small-mark') : '') + '<div><strong>' + html(subject?.name || 'Deleted subject') +
+      const summary = typeof record.summary === 'string' ? record.summary.trim() : '';
+      return '<li>' + (subject ? subjectMark(subject, 'small-mark') : '') + '<div class="session-log-copy"><strong>' + html(subject?.name || 'Deleted subject') +
         '</strong><p>' + [task?.title || (record.taskId ? 'Deleted task' : ''), methods[record.method]?.label || 'Manual',
           selected ? '' : dateLabel(record.date, shortDate)]
-          .filter(Boolean).map(html).join(' · ') + '</p></div><span class="badge">' + durationLabel(record.durationMinutes) + '</span></li>';
+          .filter(Boolean).map(html).join(' · ') + '</p>' +
+        (summary ? '<p class="session-summary">' + html(summary) + '</p>' : '') +
+        '</div><div class="session-log-badges">' + focusRatingBadge(record.focusRating) +
+        '<span class="badge">' + durationLabel(record.durationMinutes) + '</span></div></li>';
     }).join('') + '</ul>' : '<p class="study-muted">' + (selected ? 'No study sessions on this day.' : 'No study sessions in this period.') +
     '</p>') + '</section>';
 }

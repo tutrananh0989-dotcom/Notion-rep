@@ -8,7 +8,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test",
-    "check": "node --check server.js && node --check public/js/app.js && node --check public/js/api.js && node --check public/js/forms.js && node --check public/js/icons.js && node --check public/js/ui.js && node --check public/js/views.js && node --check public/js/commands.js && node --check public/js/roadmap.js && node --check public/js/roadmap-order.js && node --check public/js/study.js && node --check public/js/focus.js && node --check public/js/focus-player.js && node --check public/js/focus-timer.js && node --check public/js/analytics.js && node --check public/js/knowledge.js && node --check public/js/knowledge-ui.js && node --check public/js/inbox.js && node --check public/js/preview.js && node --check public/js/planner.js && node --check public/js/today.js"
+    "check": "node --check server.js && node --check public/js/app.js && node --check public/js/api.js && node --check public/js/forms.js && node --check public/js/icons.js && node --check public/js/ui.js && node --check public/js/views.js && node --check public/js/commands.js && node --check public/js/roadmap.js && node --check public/js/roadmap-order.js && node --check public/js/study.js && node --check public/js/focus.js && node --check public/js/focus-ambient.js && node --check public/js/focus-player.js && node --check public/js/focus-timer.js && node --check public/js/analytics.js && node --check public/js/knowledge.js && node --check public/js/knowledge-ui.js && node --check public/js/inbox.js && node --check public/js/preview.js && node --check public/js/planner.js && node --check public/js/today.js"
   },
   "dependencies": {
     "express": "^5.2.1",

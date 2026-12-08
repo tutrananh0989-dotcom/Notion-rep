@@ -22,7 +22,13 @@ const priorities = ['Low', 'Medium', 'High'];
 const colors = ['sage', 'lavender', 'peach', 'sky', 'rose', 'gray'];
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
 const storagePattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
-const defaultSettings = () => ({ theme: 'light', sidebarCollapsed: false, dailyCapacityMinutes: 240 });
+const defaultAmbientVolumes = () => ({ brownNoise: 0, rain: 0, whiteNoise: 0 });
+const defaultSettings = () => ({
+  theme: 'light',
+  sidebarCollapsed: false,
+  dailyCapacityMinutes: 240,
+  ambientVolumes: defaultAmbientVolumes(),
+});
 
 function defaultFocus() {
   const playlist = [
@@ -282,6 +288,16 @@ function resourceFields(data, workspace, type) {
   return fields;
 }
 
+function ambientVolumesFields(value) {
+  if (value == null) return defaultAmbientVolumes();
+  const input = object(value);
+  return {
+    brownNoise: wholeNumber(input.brownNoise ?? 0, 0, 100, 'Brown noise volume'),
+    rain: wholeNumber(input.rain ?? 0, 0, 100, 'Rain volume'),
+    whiteNoise: wholeNumber(input.whiteNoise ?? 0, 0, 100, 'White noise volume'),
+  };
+}
+
 function settingsFields(data) {
   if (typeof data.sidebarCollapsed !== 'boolean') invalid('Sidebar collapsed must be true or false.');
   const dailyCapacityMinutes = wholeNumber(data.dailyCapacityMinutes ?? 240, 1, 1440, 'Daily capacity minutes');
@@ -289,6 +305,7 @@ function settingsFields(data) {
     theme: choice(data.theme, ['light', 'dark'], 'theme'),
     sidebarCollapsed: data.sidebarCollapsed,
     dailyCapacityMinutes,
+    ambientVolumes: ambientVolumesFields(data.ambientVolumes),
   };
 }
 
@@ -315,6 +332,25 @@ function quoteFields(data) {
   return { text: string(data.text, 'Quote', 400, true).trim(), author: string(data.author, 'Author', 100).trim() };
 }
 
+function parkingLotFields(data) {
+  const item = object(data);
+  const resolved = item.resolved ?? false;
+  if (typeof resolved !== 'boolean') invalid('Parking lot resolved status must be true or false.');
+  return {
+    text: string(item.text, 'Thought', 280, true).trim(),
+    resolved,
+  };
+}
+
+function sessionSummaryField(value) {
+  return string(value ?? '', 'Session summary', 280).trim();
+}
+
+function focusRatingField(value) {
+  if (value == null || value === '') return null;
+  return wholeNumber(value, 1, 5, 'Focus rating');
+}
+
 function sessionFields(data) {
   const date = calendarDate(data.date, 'study date');
   if (!date) invalid('Choose a study date.');
@@ -325,6 +361,8 @@ function sessionFields(data) {
     taskId: data.taskId == null || data.taskId === '' ? null : identifier(data.taskId, 'task'),
     method: choice(data.method, [...Object.keys(methods), 'manual'], 'study method'),
     timestamp: timestamp(data.timestamp),
+    summary: sessionSummaryField(data.summary),
+    focusRating: focusRatingField(data.focusRating),
   };
 }
 
@@ -337,7 +375,7 @@ function fileName(value) {
 function emptyWorkspace() {
   return {
     version, workspaceId: randomUUID(), subjects: [], tasks: [], resources: [], inbox: [],
-    dailyPlans: {}, settings: defaultSettings(), roadmapOrder: [], focus: defaultFocus(),
+    dailyPlans: {}, parkingLot: [], settings: defaultSettings(), roadmapOrder: [], focus: defaultFocus(),
     studySessions: [], retiredStudyTargets: [],
   };
 }
@@ -411,10 +449,17 @@ function starterWorkspace(sample = false) {
       const task = tasks.find(item => item.subjectId === subject.id && item.startDate <= day && day <= item.deadline);
       const completed = new Date(day + 'T00:00:00');
       completed.setHours([9, 14, 18, 11, 16][index % 5], 10 + index % 35);
+      const sampleNotes = {
+        29: ['Completed balanced BST deletion trace and 2 practice exercises.', 5],
+        28: ['Collected 6 serif/sans-serif font pairings for typography board.', 4],
+        27: ['Outlined thesis statement and mapped primary citations.', 4],
+      };
+      const [summary, focusRating] = sampleNotes[index] ?? ['', null];
       return {
         id: randomUUID(), subjectId: subject.id, taskId: task?.id ?? null, date: day,
         timestamp: new Date(Math.min(now.getTime(), completed.getTime())).toISOString(),
         method: ['pomodoro', '52-17', 'manual'][index % 3], durationMinutes: [25, 52, 40, 50, 104, 20][index % 6],
+        summary, focusRating,
       };
     });
   }
@@ -463,23 +508,44 @@ try {
   workspace = starterWorkspace();
   await writeWorkspace(workspace);
 }
+const needsAmbientMigration = !workspace.settings?.ambientVolumes ||
+  typeof workspace.settings.ambientVolumes !== 'object' ||
+  ['brownNoise', 'rain', 'whiteNoise'].some(key => workspace.settings.ambientVolumes[key] == null);
 if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus == null || workspace.studySessions == null ||
-  workspace.inbox == null || workspace.dailyPlans == null || workspace.settings == null ||
-  workspace.settings.dailyCapacityMinutes == null ||
+  workspace.inbox == null || workspace.dailyPlans == null || !Array.isArray(workspace.parkingLot) || workspace.settings == null ||
+  workspace.settings.dailyCapacityMinutes == null || needsAmbientMigration ||
   [...workspace.tasks, ...workspace.resources].some(item => item.tags == null) ||
   workspace.tasks.some(item => !Array.isArray(item.subtasks) || item.recurrence === undefined) ||
-  workspace.resources.some(item => item.readingStatus == null)) {
+  workspace.resources.some(item => item.readingStatus == null) ||
+  workspace.studySessions.some(item => item.summary === undefined || item.focusRating === undefined)) {
   workspace.workspaceId ??= randomUUID();
   workspace.roadmapOrder ??= [];
   workspace.focus ??= defaultFocus();
   workspace.studySessions ??= [];
   workspace.inbox ??= [];
   workspace.dailyPlans ??= {};
+  workspace.parkingLot = Array.isArray(workspace.parkingLot)
+    ? workspace.parkingLot.map(item => ({
+        id: item.id ?? randomUUID(),
+        ...parkingLotFields(item),
+        createdAt: item.createdAt ?? new Date().toISOString(),
+      }))
+    : [];
   workspace.settings = {
     ...defaultSettings(),
     ...workspace.settings,
     dailyCapacityMinutes: workspace.settings?.dailyCapacityMinutes ?? 240,
+    ambientVolumes: ambientVolumesFields({
+      ...defaultAmbientVolumes(),
+      ...(workspace.settings?.ambientVolumes && typeof workspace.settings.ambientVolumes === 'object'
+        ? workspace.settings.ambientVolumes
+        : {}),
+    }),
   };
+  for (const session of workspace.studySessions) {
+    session.summary ??= '';
+    session.focusRating = session.focusRating === undefined ? null : session.focusRating;
+  }
   for (const item of [...workspace.tasks, ...workspace.resources]) item.tags ??= [];
   for (const task of workspace.tasks) {
     task.subtasks = Array.isArray(task.subtasks) ? subtasksFields(task.subtasks) : [];
@@ -705,6 +771,64 @@ app.post('/api/study-sessions', async (req, res) => {
     return { item, created: true };
   });
   res.status(created ? 201 : 200).json(item);
+});
+
+app.patch('/api/study-sessions/:id', async (req, res) => {
+  const body = object(req.body);
+  if (!Object.hasOwn(body, 'summary') && !Object.hasOwn(body, 'focusRating')) {
+    invalid('Provide a session summary or focus rating to update.');
+  }
+  const item = await update(draft => {
+    const record = find(draft.studySessions, req.params.id);
+    if (Object.hasOwn(body, 'summary')) record.summary = sessionSummaryField(body.summary);
+    if (Object.hasOwn(body, 'focusRating')) record.focusRating = focusRatingField(body.focusRating);
+    return record;
+  });
+  res.json(item);
+});
+
+app.get('/api/parking-lot', (_req, res) => res.json(workspace.parkingLot));
+app.post('/api/parking-lot', async (req, res) => {
+  const item = await update(draft => {
+    const record = newRecord(parkingLotFields(object(req.body)));
+    draft.parkingLot.push(record);
+    return record;
+  });
+  res.status(201).json(item);
+});
+app.delete('/api/parking-lot', async (req, res) => {
+  if (req.query.resolved !== 'true') invalid('Specify resolved=true to clear archived thoughts.');
+  await update(draft => {
+    draft.parkingLot = draft.parkingLot.filter(item => !item.resolved);
+  });
+  res.sendStatus(204);
+});
+app.route('/api/parking-lot/:id').patch(async (req, res) => {
+  const item = await update(draft => {
+    const record = find(draft.parkingLot, req.params.id);
+    Object.assign(record, parkingLotFields({ ...record, ...object(req.body) }));
+    return record;
+  });
+  res.json(item);
+}).delete(async (req, res) => {
+  await update(draft => {
+    const item = find(draft.parkingLot, req.params.id);
+    draft.parkingLot.splice(draft.parkingLot.indexOf(item), 1);
+  });
+  res.sendStatus(204);
+});
+app.post('/api/parking-lot/:id/send-to-inbox', async (req, res) => {
+  const result = await update(draft => {
+    const item = find(draft.parkingLot, req.params.id);
+    const detected = capturedUrl(item.text);
+    const type = detected ? 'link' : 'note';
+    const fields = inboxFields({ content: item.text, url: detected || undefined }, type);
+    const inboxItem = newRecord(fields);
+    draft.inbox.push(inboxItem);
+    draft.parkingLot.splice(draft.parkingLot.indexOf(item), 1);
+    return { inboxItem: publicInboxItem(inboxItem), removedId: item.id };
+  });
+  res.status(201).json(result);
 });
 
 function roadmapIds(value, tasks) {
@@ -1130,7 +1254,11 @@ app.get('/api/settings', (_req, res) => res.json(workspace.settings));
 const editSettings = async (req, res) => {
   const settings = await update(draft => {
     const previous = req.method === 'PATCH' ? draft.settings : defaultSettings();
-    draft.settings = settingsFields({ ...previous, ...object(req.body) });
+    const body = object(req.body);
+    const ambientVolumes = body.ambientVolumes !== undefined
+      ? { ...defaultAmbientVolumes(), ...previous.ambientVolumes, ...object(body.ambientVolumes) }
+      : previous.ambientVolumes;
+    draft.settings = settingsFields({ ...previous, ...body, ambientVolumes });
     return draft.settings;
   });
   res.json(settings);
@@ -1196,6 +1324,7 @@ async function restoreWorkspace(input, draft, addedFiles) {
   };
   restored.tasks = importRecords(input.tasks, 'Tasks', item => taskFields(item, restored));
   restored.dailyPlans = dailyPlansMapFields(input.dailyPlans ?? {}, restored.tasks);
+  restored.parkingLot = importRecords(input.parkingLot ?? [], 'Parking lot', parkingLotFields);
   restored.roadmapOrder = input.roadmapOrder ?? [];
   roadmapIds(restored.roadmapOrder, restored.tasks);
   const focus = { ...defaultFocus(), ...object(input.focus ?? {}) };

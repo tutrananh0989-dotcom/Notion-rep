@@ -1,17 +1,71 @@
 import { request } from './api.js';
+import { ambientChannels, createAmbientMixer } from './focus-ambient.js';
 import { openEditor, quoteForm, studySubjects, studyTasks, videoForm } from './forms.js';
 import { createFocusPlayer } from './focus-player.js';
 import { createStudyTimer } from './focus-timer.js';
-import { methods } from './study.js';
+import { breakPrompts, durationLabel, methods } from './study.js';
 import { action, html, icon, iconAction, option, refreshIcons } from './ui.js';
 import { pageHeading } from './views.js';
+
+const ratingLabels = ['Distracted', 'Scattered', 'Steady', 'Focused', 'Deep focus'];
+const timeFormat = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+
+function ambientPopoverMarkup() {
+  const sliders = ambientChannels.map(channel =>
+    '<div class="focus-ambient-row">' +
+      '<div class="focus-ambient-label">' +
+        '<span class="focus-ambient-icon">' + icon(channel.icon) + '</span>' +
+        '<div><strong>' + html(channel.label) + '</strong><small>' + html(channel.hint) + '</small></div>' +
+        '<span id="focus-ambient-val-' + channel.key + '" class="focus-ambient-val">0%</span>' +
+      '</div>' +
+      '<input id="focus-ambient-' + channel.key + '" class="focus-ambient-slider" type="range" min="0" max="100" step="1" value="0" ' +
+        'data-ambient-channel="' + channel.key + '" aria-label="' + html(channel.label) + ' volume">' +
+    '</div>'
+  ).join('');
+  return '<section id="focus-ambient-popover" class="focus-ambient-popover" aria-label="Ambient Sound Mixer" hidden>' +
+    '<div class="focus-ambient-head">' +
+      '<div><h3>Ambient Mixer</h3><p id="focus-ambient-status" class="study-muted"></p></div>' +
+      '<button id="focus-ambient-mute" type="button" class="button focus-ambient-mute-btn" data-action="focus-ambient-mute" aria-pressed="false"></button>' +
+    '</div>' +
+    '<div class="focus-ambient-sliders">' + sliders + '</div>' +
+  '</section>';
+}
+
+function parkingDrawerMarkup() {
+  return '<section id="focus-parking-drawer" class="study-panel focus-parking-drawer" aria-labelledby="focus-parking-heading" hidden>' +
+    '<div class="focus-parking-head">' +
+      '<div>' +
+        '<h2 id="focus-parking-heading">' + icon('sticky-note') + '<span>Distraction Parking Lot</span></h2>' +
+        '<p class="study-muted">Jot down stray thoughts or errands without breaking flow, then triage them on your break.</p>' +
+      '</div>' +
+      '<button type="button" class="icon-button" data-action="focus-toggle-parking" aria-label="Collapse Parking Lot" title="Collapse Parking Lot">' +
+        icon('x') + '</button>' +
+    '</div>' +
+    '<form id="focus-parking-form" class="focus-parking-form">' +
+      '<label for="focus-parking-input" class="sr-only">Park a distracting thought</label>' +
+      '<input id="focus-parking-input" name="text" type="text" maxlength="280" placeholder="Park a distracting thought or errand and press Enter…" autocomplete="off">' +
+      '<button type="submit" class="button primary">' + icon('plus') + '<span>Park</span></button>' +
+    '</form>' +
+    '<div id="focus-parking-list"></div>' +
+  '</section>';
+}
 
 function studioMarkup() {
   return '<div id="focus-studio">' + pageHeading('Focus Studio', '', {
     art: '<span class="page-icon tone-sage">' + icon('timer') + '</span>',
-    controls: '<button id="focus-zen" type="button" class="button" data-action="focus-zen" aria-pressed="false">' +
-      icon('maximize') + '<span>Enter Zen Mode</span></button>',
+    controls: '<div class="focus-header-controls">' +
+      '<div class="focus-ambient-wrap">' +
+        '<button id="focus-ambient-toggle" type="button" class="button" data-action="focus-toggle-ambient" aria-expanded="false" aria-controls="focus-ambient-popover">' +
+          icon('sliders-horizontal') + '<span>Ambient</span><span id="focus-ambient-dot" class="focus-active-dot" hidden></span></button>' +
+        ambientPopoverMarkup() +
+      '</div>' +
+      '<button id="focus-parking-toggle" type="button" class="button" data-action="focus-toggle-parking" aria-expanded="false" aria-controls="focus-parking-drawer">' +
+        icon('sticky-note') + '<span>Parking Lot</span><span id="focus-parking-badge" class="focus-count-badge" hidden>0</span></button>' +
+      '<button id="focus-zen" type="button" class="button" data-action="focus-zen" aria-pressed="false">' +
+        icon('maximize') + '<span>Enter Zen Mode</span></button>' +
+    '</div>',
   }) +
+    parkingDrawerMarkup() +
     '<section class="focus-quote" aria-label="Motivational quote"><span class="focus-quote-icon">' + icon('quote') +
     '</span><div id="focus-quote-text"></div><div class="focus-quote-actions">' +
     action('Next quote', 'focus-next-quote', { glyph: 'arrow-right' }) +
@@ -20,7 +74,9 @@ function studioMarkup() {
     '<div class="study-panel-heading"><h2 id="focus-timer-heading">Study timer</h2><span id="focus-phase" class="badge"></span></div>' +
     '<div class="focus-clock-face"><p id="focus-clock" role="timer" aria-label="Study timer"></p>' +
     '<p id="focus-cycle"></p><progress id="focus-progress" max="100" aria-label="Phase progress"></progress></div>' +
-    '<div id="focus-timer-actions" class="focus-timer-actions"></div><div id="focus-setup" class="focus-setup"></div></section>' +
+    '<div id="focus-timer-actions" class="focus-timer-actions"></div>' +
+    '<aside id="focus-break-card" class="focus-break-card" aria-label="Break reset prompt" hidden></aside>' +
+    '<div id="focus-setup" class="focus-setup"></div></section>' +
     '<section class="study-panel focus-media" aria-labelledby="focus-media-heading"><div class="study-panel-heading">' +
     '<h2 id="focus-media-heading">Study playlist</h2>' + action('Add video', 'focus-video-add', { glyph: 'plus' }) +
     '</div><div class="focus-video-stage"><div id="focus-player-host"></div><div id="focus-video-placeholder"></div></div>' +
@@ -47,25 +103,44 @@ function studySetup(data, state) {
     (data.subjects.length ? '' : '<p class="study-muted">Create a subject to log study time.</p>');
 }
 
+function formatParkedTime(iso) {
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return '';
+  return timeFormat.format(parsed);
+}
+
 export function createFocusStudio({ main, getData, mutate, notify }) {
   const quotesDialog = document.querySelector('#focus-quotes-dialog');
+  const checkinDialog = document.querySelector('#focus-checkin-dialog');
+  const checkinForm = document.querySelector('#focus-checkin-form');
   const markup = new WeakMap();
   const player = createFocusPlayer(renderMedia, message => notify(message, true));
-  const timer = createStudyTimer({
-    paint: renderTimer,
-    onLog: (record, workspaceId) => mutate(() => request('/study-sessions', { method: 'POST', body: { ...record, workspaceId } }),
-      'Focus session complete. ' + record.durationMinutes + ' min logged.'),
-    notify,
-  });
+  const ambient = createAmbientMixer(renderAmbient);
+
   let root;
   let quoteId;
   let zen = false;
   let fullscreen = false;
   let title = 'Study Desk';
   let setupKey = '';
+  let ambientOpen = false;
+  let parkingOpen = false;
+  let breakTipIndex = 0;
+  let lastPhase = 'focus';
+  let activeCheckin = null;
+  let checkinRating = null;
+  let checkinSaving = false;
+
+  const timer = createStudyTimer({
+    paint: renderTimer,
+    onLog: (record, workspaceId) => mutate(() => request('/study-sessions', { method: 'POST', body: { ...record, workspaceId } }),
+      'Focus session complete. ' + record.durationMinutes + ' min logged.'),
+    onComplete: openCheckinModal,
+    notify,
+  });
 
   function replace(element, content) {
-    if (markup.get(element) === content) return;
+    if (!element || markup.get(element) === content) return;
     const active = document.activeElement;
     const refocus = element.contains(active) && active !== element;
     element.innerHTML = content;
@@ -78,10 +153,208 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     refreshIcons();
   }
 
+  function unresolvedParkingItems() {
+    return (getData()?.parkingLot ?? []).filter(item => !item.resolved);
+  }
+
+  function renderCheckinRatings() {
+    const container = checkinDialog?.querySelector('#focus-checkin-ratings');
+    if (!container) return;
+    container.innerHTML = ratingLabels.map((label, index) => {
+      const score = index + 1;
+      const selected = checkinRating === score;
+      return '<button type="button" class="focus-rating-btn' + (selected ? ' is-selected' : '') +
+        '" data-action="focus-checkin-rate" data-id="' + score + '" aria-pressed="' + selected + '" title="' + score + ' — ' + label + '">' +
+        '<strong>' + score + '</strong><span>' + label + '</span></button>';
+    }).join('');
+  }
+
+  function openCheckinModal(record) {
+    if (!checkinDialog || !checkinForm) return;
+    activeCheckin = record;
+    checkinRating = null;
+    const data = getData();
+    const subject = data?.subjects.find(item => item.id === record.subjectId);
+    const metaParts = [durationLabel(record.durationMinutes) + ' logged'];
+    if (subject) metaParts.push(subject.name);
+    const metaEl = checkinDialog.querySelector('#focus-checkin-meta');
+    if (metaEl) metaEl.textContent = metaParts.join(' · ');
+
+    const summaryInput = checkinForm.elements.summary;
+    summaryInput.value = '';
+    delete checkinForm.dataset.dirty;
+    const errorEl = checkinDialog.querySelector('#focus-checkin-error');
+    if (errorEl) {
+      errorEl.textContent = '';
+      errorEl.hidden = true;
+    }
+
+    const parkedCount = unresolvedParkingItems().length;
+    const hintEl = checkinDialog.querySelector('#focus-checkin-parking-hint');
+    if (hintEl) {
+      if (parkedCount > 0) {
+        hintEl.textContent = parkedCount + ' parked ' + (parkedCount === 1 ? 'thought is' : 'thoughts are') +
+          ' waiting in your Parking Lot to review on your break.';
+        hintEl.hidden = false;
+      } else {
+        hintEl.hidden = true;
+      }
+    }
+
+    renderCheckinRatings();
+    if (!checkinDialog.open) checkinDialog.showModal();
+    refreshIcons();
+    setTimeout(() => summaryInput.focus(), 0);
+  }
+
+  function closeCheckinModal() {
+    if (!checkinDialog || checkinSaving) return;
+    activeCheckin = null;
+    checkinRating = null;
+    if (checkinForm) delete checkinForm.dataset.dirty;
+    if (checkinDialog.open) checkinDialog.close();
+  }
+
+  function renderBreakCard(phase) {
+    if (!root) return;
+    const card = root.querySelector('#focus-break-card');
+    if (!card) return;
+    const isBreak = phase === 'break' || phase === 'longBreak';
+    card.hidden = !isBreak;
+    if (!isBreak) return;
+    const prompt = breakPrompts[breakTipIndex % breakPrompts.length];
+    const parkedCount = unresolvedParkingItems().length;
+    const phaseLabel = phase === 'longBreak' ? 'Long break reset' : 'Short break reset';
+    replace(card,
+      '<div class="focus-break-top">' +
+        '<span class="focus-break-icon">' + icon(prompt.icon) + '</span>' +
+        '<div class="focus-break-copy">' +
+          '<div class="focus-break-meta">' +
+            '<span class="badge tone-sage">' + html(phaseLabel) + '</span>' +
+            '<span class="study-muted">' + html(prompt.category) + '</span>' +
+          '</div>' +
+          '<h3>' + html(prompt.title) + '</h3>' +
+          '<p>' + html(prompt.description) + '</p>' +
+        '</div>' +
+      '</div>' +
+      '<div class="focus-break-actions">' +
+        (parkedCount > 0
+          ? '<button type="button" class="button" data-action="focus-open-parking">' + icon('sticky-note') +
+            '<span>Review ' + parkedCount + ' parked</span></button>'
+          : '') +
+        action('Next Tip', 'focus-next-break-tip', { glyph: 'arrow-right' }) +
+      '</div>'
+    );
+  }
+
+  function renderAmbient() {
+    if (!root) return;
+    const toggle = root.querySelector('#focus-ambient-toggle');
+    const dot = root.querySelector('#focus-ambient-dot');
+    const popover = root.querySelector('#focus-ambient-popover');
+    const muteBtn = root.querySelector('#focus-ambient-mute');
+    const statusEl = root.querySelector('#focus-ambient-status');
+    if (!toggle || !popover || !muteBtn) return;
+
+    toggle.setAttribute('aria-expanded', String(ambientOpen));
+    toggle.classList.toggle('is-active', ambient.playing || ambientOpen);
+    if (dot) dot.hidden = !ambient.playing;
+    popover.hidden = !ambientOpen;
+
+    const volumes = ambient.volumes;
+    for (const { key } of ambientChannels) {
+      const slider = root.querySelector('#focus-ambient-' + key);
+      const readout = root.querySelector('#focus-ambient-val-' + key);
+      if (slider && document.activeElement !== slider) slider.value = String(volumes[key]);
+      if (readout) readout.textContent = volumes[key] + '%';
+    }
+
+    const showUnmute = ambient.muted || ambient.standby;
+    const muteLabel = ambient.standby ? 'Play mix' : (ambient.muted ? 'Unmute' : 'Mute');
+    muteBtn.setAttribute('aria-pressed', String(ambient.muted));
+    muteBtn.setAttribute('aria-label', ambient.standby ? 'Play saved ambient mix' : (ambient.muted ? 'Unmute ambient sound' : 'Mute ambient sound'));
+    replace(muteBtn, icon(showUnmute ? 'volume-x' : 'volume-2') + '<span>' + muteLabel + '</span>');
+
+    if (statusEl) {
+      statusEl.textContent = ambient.standby
+        ? 'Saved mix ready · Click Play mix to resume'
+        : ambient.muted
+          ? 'Muted · Independent of YouTube audio'
+          : ambient.playing
+            ? 'Playing via Web Audio · Independent of video'
+            : 'Independent of YouTube study player';
+    }
+  }
+
+  function renderParkingLot() {
+    if (!root) return;
+    const data = getData();
+    const items = data?.parkingLot ?? [];
+    const activeItems = items.filter(item => !item.resolved).slice().reverse();
+    const resolvedItems = items.filter(item => item.resolved).slice().reverse();
+
+    const toggle = root.querySelector('#focus-parking-toggle');
+    const badge = root.querySelector('#focus-parking-badge');
+    const drawer = root.querySelector('#focus-parking-drawer');
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', String(parkingOpen));
+      toggle.classList.toggle('is-active', parkingOpen);
+    }
+    if (badge) {
+      badge.textContent = String(activeItems.length);
+      badge.hidden = activeItems.length === 0;
+    }
+    if (drawer) drawer.hidden = !parkingOpen;
+
+    const listEl = root.querySelector('#focus-parking-list');
+    if (!listEl) return;
+
+    const activeMarkup = activeItems.length
+      ? '<ul class="focus-parking-items">' + activeItems.map(item =>
+        '<li class="focus-parking-item">' +
+          '<div class="focus-parking-text"><span>' + html(item.text) + '</span>' +
+            (item.createdAt ? '<small>' + html(formatParkedTime(item.createdAt)) + '</small>' : '') +
+          '</div>' +
+          '<div class="focus-parking-actions">' +
+            '<button type="button" class="button focus-parking-inbox-btn" data-action="focus-parking-inbox" data-id="' + html(item.id) + '" title="Move to Quick Inbox">' +
+              icon('inbox') + '<span>Send to Inbox</span></button>' +
+            iconAction('Mark done', 'focus-parking-resolve', 'check', item.id) +
+            iconAction('Dismiss thought', 'focus-parking-delete', 'trash-2', item.id) +
+          '</div>' +
+        '</li>'
+      ).join('') + '</ul>'
+      : '<p class="study-muted focus-parking-empty">No parked thoughts right now. Your mind is clear.</p>';
+
+    const archivedMarkup = resolvedItems.length
+      ? '<details class="focus-parking-archived"><summary><span>Done / Archived (' + resolvedItems.length + ')</span></summary>' +
+          '<ul class="focus-parking-items is-archived">' + resolvedItems.map(item =>
+          '<li class="focus-parking-item is-resolved">' +
+            '<div class="focus-parking-text"><span>' + html(item.text) + '</span></div>' +
+            '<div class="focus-parking-actions">' +
+              iconAction('Restore thought', 'focus-parking-unresolve', 'rotate-ccw', item.id) +
+              iconAction('Delete permanently', 'focus-parking-delete', 'trash-2', item.id) +
+            '</div>' +
+          '</li>'
+        ).join('') + '</ul>' +
+        '<div class="focus-parking-archived-footer">' +
+          '<button type="button" class="text-link focus-parking-clear" data-action="focus-parking-clear-resolved">Clear archived</button>' +
+        '</div></details>'
+      : '';
+
+    replace(listEl, activeMarkup + archivedMarkup);
+  }
+
   function renderTimer(state, reading) {
     const tabTitle = reading.running ? reading.clock + ' • ' + (state.phase === 'focus' ? 'Focus' : 'Break') : title;
     if (document.title !== tabTitle) document.title = tabTitle;
     if (!root || !getData()) return;
+
+    const isBreak = state.phase === 'break' || state.phase === 'longBreak';
+    if (isBreak && lastPhase === 'focus') {
+      breakTipIndex = (breakTipIndex + 1) % breakPrompts.length;
+    }
+    lastPhase = state.phase;
+
     const phase = reading.countingUp ? 'Stopwatch' : { focus: 'Focus', break: 'Break', longBreak: 'Long break' }[state.phase];
     const phaseName = root.querySelector('#focus-phase');
     if (phaseName.textContent !== phase) phaseName.textContent = phase;
@@ -103,6 +376,7 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
       action('Skip phase', 'focus-timer', { id: 'skip', glyph: 'skip-forward' });
     replace(root.querySelector('#focus-timer-actions'), primaryButton +
       action('Reset', 'focus-timer', { id: 'reset', glyph: 'refresh-cw' }) + secondary);
+    renderBreakCard(state.phase);
     const key = [state.method, state.customFocus, state.customBreak, state.subjectId, state.taskId, state.id].join('/');
     if (key !== setupKey) {
       setupKey = key;
@@ -215,6 +489,95 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     }
   }
 
+  async function submitParkingThought(form) {
+    const input = form.elements.text;
+    const text = input.value.trim();
+    if (!text || form.dataset.saving) return;
+    form.dataset.saving = 'true';
+    const submitBtn = form.querySelector('button[type="submit"]');
+    if (submitBtn) submitBtn.disabled = true;
+    try {
+      await mutate(() => request('/parking-lot', { method: 'POST', body: { text } }), 'Thought parked.', () => {
+        input.value = '';
+        delete form.dataset.dirty;
+      });
+      root?.querySelector('#focus-parking-input')?.focus();
+    } catch (error) {
+      notify(error.message, true);
+    } finally {
+      delete form.dataset.saving;
+      if (submitBtn) submitBtn.disabled = false;
+    }
+  }
+
+  async function submitCheckin(event) {
+    event.preventDefault();
+    if (checkinSaving || !activeCheckin) return;
+    const summary = checkinForm.elements.summary.value.trim();
+    const focusRating = checkinRating;
+    if (!summary && focusRating === null) {
+      closeCheckinModal();
+      return;
+    }
+    const sessionId = activeCheckin.id;
+    checkinSaving = true;
+    const buttons = [...checkinForm.querySelectorAll('button')];
+    buttons.forEach(btn => { btn.disabled = true; });
+    const errorEl = checkinDialog.querySelector('#focus-checkin-error');
+    if (errorEl) errorEl.hidden = true;
+    try {
+      const updatedPending = timer.annotatePending(sessionId, { summary, focusRating });
+      if (updatedPending) {
+        notify('Session check-in saved.');
+      } else {
+        await mutate(() => request('/study-sessions/' + sessionId, {
+          method: 'PATCH',
+          body: { summary, focusRating },
+        }), 'Session check-in saved.');
+      }
+      checkinSaving = false;
+      closeCheckinModal();
+    } catch (error) {
+      notify(error.message, true);
+      if (errorEl) {
+        errorEl.textContent = error.message;
+        errorEl.hidden = false;
+      }
+    } finally {
+      buttons.forEach(btn => { btn.disabled = false; });
+      checkinSaving = false;
+    }
+  }
+
+  checkinForm?.addEventListener('submit', submitCheckin);
+  checkinDialog?.addEventListener('cancel', event => {
+    if (checkinSaving) event.preventDefault();
+    else {
+      activeCheckin = null;
+      checkinRating = null;
+      if (checkinForm) delete checkinForm.dataset.dirty;
+    }
+  });
+  checkinDialog?.addEventListener('click', event => {
+    if (event.target === checkinDialog && !checkinSaving) closeCheckinModal();
+  });
+
+  document.addEventListener('submit', event => {
+    if (event.target.id === 'focus-parking-form') {
+      event.preventDefault();
+      void submitParkingThought(event.target);
+    }
+  });
+
+  document.addEventListener('click', event => {
+    if (!ambientOpen || !root) return;
+    const wrap = root.querySelector('.focus-ambient-wrap');
+    if (wrap && !wrap.contains(event.target)) {
+      ambientOpen = false;
+      renderAmbient();
+    }
+  });
+
   document.addEventListener('fullscreenchange', () => {
     if (document.fullscreenElement === document.documentElement) {
       fullscreen = true;
@@ -226,7 +589,20 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
   });
 
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && zen && !fullscreen && !document.querySelector('dialog[open]')) setZen(false);
+    if (event.key !== 'Escape' || document.querySelector('dialog[open]')) return;
+    if (ambientOpen) {
+      ambientOpen = false;
+      renderAmbient();
+      root?.querySelector('#focus-ambient-toggle')?.focus();
+      return;
+    }
+    if (parkingOpen) {
+      parkingOpen = false;
+      renderParkingLot();
+      root?.querySelector('#focus-parking-toggle')?.focus();
+      return;
+    }
+    if (zen && !fullscreen) setZen(false);
   });
 
   return {
@@ -262,19 +638,33 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
       }
       setupKey = '';
       player.sync(data.focus);
+      ambient.sync(data.settings?.ambientVolumes);
       renderMedia();
       renderQuotes();
+      renderAmbient();
+      renderParkingLot();
       timer.tick();
     },
     leave() {
       if (!root) return;
       if (quotesDialog.open) quotesDialog.close();
+      ambient.destroy();
+      ambientOpen = false;
+      parkingOpen = false;
       player.detach();
       setZen(false);
       if (fullscreen) void document.exitFullscreen?.().catch(() => {});
       root = undefined;
     },
     change(target) {
+      if (target.dataset?.ambientChannel) {
+        const key = target.dataset.ambientChannel;
+        ambient.setVolume(key, Number(target.value));
+        return mutate(() => request('/settings', {
+          method: 'PATCH',
+          body: { ambientVolumes: ambient.volumes },
+        }));
+      }
       switch (target.id) {
         case 'focus-method': return timer.configure({ method: target.value });
         case 'focus-subject': return timer.configure({ subjectId: target.value, taskId: '' });
@@ -288,10 +678,48 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
       }
     },
     input(target) {
-      if (target.id === 'focus-volume') player.applyAudio({ ...getData().focus, volume: Number(target.value) });
+      if (target.id === 'focus-volume') {
+        player.applyAudio({ ...getData().focus, volume: Number(target.value) });
+      } else if (target.dataset?.ambientChannel) {
+        ambient.setVolume(target.dataset.ambientChannel, Number(target.value));
+      } else if (target.id === 'focus-parking-input' && !target.value.trim()) {
+        delete target.form?.dataset.dirty;
+      }
     },
     actions: {
       'focus-zen': toggleZen,
+      'focus-toggle-ambient': () => {
+        ambientOpen = !ambientOpen;
+        renderAmbient();
+      },
+      'focus-ambient-mute': () => {
+        ambient.toggleMute();
+      },
+      'focus-toggle-parking': () => {
+        parkingOpen = !parkingOpen;
+        renderParkingLot();
+        if (parkingOpen) root?.querySelector('#focus-parking-input')?.focus();
+      },
+      'focus-open-parking': () => {
+        parkingOpen = true;
+        renderParkingLot();
+        root?.querySelector('#focus-parking-input')?.focus();
+      },
+      'focus-parking-inbox': id => mutate(() => request('/parking-lot/' + id + '/send-to-inbox', { method: 'POST' }), 'Moved to Quick Inbox.'),
+      'focus-parking-resolve': id => mutate(() => request('/parking-lot/' + id, { method: 'PATCH', body: { resolved: true } }), 'Marked thought done.'),
+      'focus-parking-unresolve': id => mutate(() => request('/parking-lot/' + id, { method: 'PATCH', body: { resolved: false } }), 'Restored parked thought.'),
+      'focus-parking-delete': id => mutate(() => request('/parking-lot/' + id, { method: 'DELETE' }), 'Thought dismissed.'),
+      'focus-parking-clear-resolved': () => mutate(() => request('/parking-lot?resolved=true', { method: 'DELETE' }), 'Archived thoughts cleared.'),
+      'focus-next-break-tip': () => {
+        breakTipIndex = (breakTipIndex + 1) % breakPrompts.length;
+        renderBreakCard(timer.state.phase);
+      },
+      'focus-checkin-rate': score => {
+        const value = Number(score);
+        checkinRating = checkinRating === value ? null : value;
+        renderCheckinRatings();
+      },
+      'focus-checkin-skip': closeCheckinModal,
       'focus-timer': command => {
         if (command === 'start' && [...root.querySelectorAll('.focus-custom input')].some(input => !input.reportValidity())) return;
         timer.control(command);
