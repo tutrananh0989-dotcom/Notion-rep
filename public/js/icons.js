@@ -41,6 +41,17 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 const paths = {
+  "clock": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/>",
+  "flame": "<path d=\"M12 22c4.4 0 7-3 7-6.5 0-3-1.4-5.4-4-7.8.2 2.6-.8 3.4-1.6 3.7C13.2 7.1 11.6 4.3 9 2c.3 4.5-1.3 6.3-2.7 8.6C5.5 12 5 13.7 5 15.5 5 19 7.6 22 12 22Z\"/>",
+  "maximize": "<path d=\"M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3\"/>",
+  "minimize": "<path d=\"M8 3v3a2 2 0 0 1-2 2H3m13-5v3a2 2 0 0 0 2 2h3M3 16h3a2 2 0 0 1 2 2v3m13-5h-3a2 2 0 0 0-2 2v3\"/>",
+  "pause": "<path d=\"M8 5v14m8-14v14\"/>",
+  "play": "<path d=\"m8 5 12 7-12 7V5Z\"/>",
+  "quote": "<path d=\"M3 13h5v-3H3v3c0 3 1.5 5 4 6m6-6h5v-3h-5v3c0 3 1.5 5 4 6\"/>",
+  "skip-forward": "<path d=\"m5 5 10 7-10 7V5Zm14 0v14\"/>",
+  "video": "<rect x=\"3\" y=\"5\" width=\"13\" height=\"14\" rx=\"2\"/><path d=\"m16 10 5-3v10l-5-3\"/>",
+  "volume-2": "<path d=\"M11 5 6 9H3v6h3l5 4V5Zm5 4a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12\"/>",
+  "volume-x": "<path d=\"M11 5 6 9H3v6h3l5 4V5Zm5 4 6 6m0-6-6 6\"/>",
   "arrow-right": "<path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/>",
   "arrow-up-right": "<path d=\"M7 7h10v10\"/><path d=\"M7 17 17 7\"/>",
   "book-open": "<path d=\"M12 7v14\"/><path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\"/>",

@@ -183,16 +183,6 @@ export function taskPage(data, task) {
     materialList(data.resources.filter(item => item.taskId === task.id), data, subject, task);
 }
 
-export const placeholders = {
-  focus: { title: 'Focus Studio', glyph: 'timer', description: 'Phase 3 will add timed sessions for focused study.' },
-  analytics: { title: 'Analytics & Heatmap', glyph: 'chart-no-axes-column', description: 'Phase 3 will add activity history and study progress trends.' },
-};
-
-export function placeholder(page) {
-  return pageHeading(page.title, '', { art: '<span class="page-icon tone-sage">' + icon(page.glyph) + '</span>' }) +
-    empty(page.glyph, 'Coming in a later phase', page.description);
-}
-
 export function settingsPage(settings) {
   const dark = settings.theme === 'dark';
   return pageHeading('Settings', 'Manage how your workspace looks and back up your data.', {
@@ -203,7 +193,7 @@ export function settingsPage(settings) {
     !dark + '">' + icon('sun') + ' Light</button><button type="button" data-action="set-theme" data-id="dark" aria-pressed="' +
     dark + '">' + icon('moon') + ' Dark</button></div></div></div></section>' +
     '<section class="setting-section"><h2>Backup and restore</h2><div class="setting-panel"><div class="setting-row">' +
-    '<div><h3>Export workspace</h3><p>Download a JSON backup with your subjects, tasks, materials, and settings.</p></div>' +
+    '<div><h3>Export workspace</h3><p>Download a JSON backup of your workspace, including study history and uploaded files.</p></div>' +
     action('Export JSON', 'export', { glyph: 'download' }) + '</div><div class="setting-row">' +
     '<div><h3>Restore workspace</h3><p>Choose a JSON backup to replace the current workspace.</p></div>' +
     action('Import JSON', 'import', { glyph: 'upload' }) + '</div></div></section>';

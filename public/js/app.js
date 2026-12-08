@@ -1,8 +1,10 @@
 import { exportBackup, importBackup, request } from './api.js';
+import { createAnalytics } from './analytics.js';
+import { createFocusStudio } from './focus.js';
 import { importForm, materialForm, openEditor, subjectForm, taskForm } from './forms.js';
 import { roadmapDrawer, roadmapPage, roadmapTasks } from './roadmap.js';
 import { action, empty, html, icon, iconAction, refreshIcons, subjectMark, subjectUrl } from './ui.js';
-import { allTasks, dashboard, materialList, placeholder, placeholders, settingsPage, subjectPage, taskList, taskPage } from './views.js';
+import { allTasks, dashboard, materialList, settingsPage, subjectPage, taskList, taskPage } from './views.js';
 
 const main = document.querySelector('main');
 const subjectNav = document.querySelector('#subject-nav');
@@ -23,6 +25,8 @@ let drawerReturnFocus;
 let drawerMaterialMarkup;
 let dragRow;
 let dropRow;
+const focus = createFocusStudio({ main, getData: () => data, mutate, notify });
+const analytics = createAnalytics({ main, getData: () => data, mutate, render, notify });
 
 function route() {
   const [section, id, tab] = location.hash.slice(1).split('/').filter(Boolean);
@@ -30,7 +34,7 @@ function route() {
     return { section, id, tab: ['notes', 'materials'].includes(tab) ? tab : 'tasks' };
   }
   if (section === 'tasks' && id) return { section: 'task', id };
-  if (['tasks', 'roadmap', 'settings'].includes(section) || Object.hasOwn(placeholders, section)) return { section };
+  if (['tasks', 'roadmap', 'focus', 'analytics', 'settings'].includes(section)) return { section };
   return { section: 'dashboard' };
 }
 
@@ -100,6 +104,13 @@ function render() {
       crumbs = [['Roadmap']];
       content = roadmapPage(data, roadmap);
       break;
+    case 'focus':
+      crumbs = [['Focus Studio']];
+      break;
+    case 'analytics':
+      crumbs = [['Analytics & Heatmap']];
+      content = analytics.page(data);
+      break;
     case 'settings':
       crumbs = [['Settings']];
       content = settingsPage(data.settings);
@@ -108,19 +119,24 @@ function render() {
       crumbs = [['Dashboard']];
       content = dashboard(data);
       break;
-    default:
-      crumbs = [[placeholders[current.section].title]];
-      content = placeholder(placeholders[current.section]);
   }
-  document.title = crumbs.at(-1)[0] + ' · Study Desk';
+  const title = crumbs.at(-1)[0] + ' · Study Desk';
   const active = document.activeElement;
   const selector = focusSelector(active);
   const previousChart = main.querySelector('#roadmap-gantt');
   const chartScroll = previousChart?.scrollLeft;
   const previousQuickAdd = main.querySelector('#roadmap-quick-add');
+  const calendarScroll = analytics.captureScroll();
   renderChrome(current, crumbs);
-  main.innerHTML = content || empty('book-open', 'This item is missing', 'It may have been removed from the workspace.',
-    '<a class="button" href="#/">Go to dashboard</a>');
+  if (current.section === 'focus') {
+    focus.render();
+  } else {
+    focus.leave();
+    main.innerHTML = content || empty('book-open', 'This item is missing', 'It may have been removed from the workspace.',
+      '<a class="button" href="#/">Go to dashboard</a>');
+  }
+  analytics.restoreScroll(calendarScroll);
+  focus.activate(title);
   const chart = main.querySelector('#roadmap-gantt');
   if (chart && previousChart?.dataset.scrollKey === chart.dataset.scrollKey) chart.scrollLeft = chartScroll;
   const quickAdd = main.querySelector('#roadmap-quick-add');
@@ -320,6 +336,8 @@ function moveRoadmapTask(id, { offset, anchor, after }) {
 }
 
 const actions = {
+  ...focus.actions,
+  ...analytics.actions,
   reload: load,
   sidebar: () => {
     if (mobile.matches) {
@@ -412,6 +430,7 @@ document.addEventListener('keydown', event => {
 });
 
 document.addEventListener('input', event => {
+  focus.input(event.target);
   if (event.target.id === 'task-search') {
     filters.search = event.target.value;
     filterTasks();
@@ -421,6 +440,15 @@ document.addEventListener('input', event => {
 
 document.addEventListener('change', async event => {
   const target = event.target;
+  analytics.change(target);
+  if (target.id.startsWith('focus-')) {
+    try {
+      await focus.change(target);
+    } catch (error) {
+      if (route().section === 'focus') focus.render();
+      notify(error.message, true);
+    }
+  }
   if (target.id === 'roadmap-subject') setRoadmapView('subjectId', target.value);
   if (target.id === 'task-status' || target.id === 'task-priority') {
     filters[target.id.replace('task-', '')] = target.value;

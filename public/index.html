@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#f8f7f3">
     <title>Study Desk</title>
     <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/study.css">
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4" async></script>
     <script src="https://unpkg.com/lucide@0.546.0/dist/umd/lucide.min.js" async></script>
     <script type="module" src="/js/app.js"></script>
@@ -49,6 +50,16 @@
       </div>
     </div>
     <dialog id="roadmap-drawer" aria-labelledby="roadmap-drawer-title"></dialog>
+    <dialog id="focus-quotes-dialog" aria-labelledby="focus-quotes-heading">
+      <header class="dialog-header">
+        <h2 id="focus-quotes-heading">Personal quotes</h2>
+        <button type="button" class="icon-button" data-action="focus-quotes-close" aria-label="Close quotes" autofocus><i data-lucide="x" aria-hidden="true"></i></button>
+      </header>
+      <div id="focus-quote-list"></div>
+      <footer class="dialog-footer">
+        <button type="button" class="button primary" data-action="focus-quote-add"><i data-lucide="plus" aria-hidden="true"></i> Add quote</button>
+      </footer>
+    </dialog>
     <dialog id="editor" aria-labelledby="dialog-heading"></dialog>
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   </body>

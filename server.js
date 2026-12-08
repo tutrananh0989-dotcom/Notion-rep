@@ -6,6 +6,7 @@ import { copyFile, lstat, mkdir, open, readFile, rename, rm, writeFile } from 'n
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sequenceTasks } from './public/js/roadmap-order.js';
+import { methods, youtubeId } from './public/js/study.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(root, process.env.STUDY_DESK_DATA_DIR || 'data');
@@ -20,6 +21,26 @@ const colors = ['sage', 'lavender', 'peach', 'sky', 'rose', 'gray'];
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
 const storagePattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const defaultSettings = () => ({ theme: 'light', sidebarCollapsed: false });
+
+function defaultFocus() {
+  const playlist = [
+    ['study', 'Study with me · 25 / 5', '-oShaeKfGjE'],
+    ['rain', 'Rain on the window', '9JTkOfnx3PI'],
+  ].map(([id, title, video]) => ({ id, title, url: 'https://www.youtube.com/watch?v=' + video }));
+  const quotes = [
+    'Start with the smallest useful step.',
+    'Recall it before you reread it.',
+    'Give one task your whole attention.',
+    'Take a break while you still have energy.',
+    'Try the problem before checking the solution.',
+    'One focused page is enough to begin.',
+    'Write down the question you cannot answer yet.',
+    'Return to the difficult parts tomorrow.',
+    'Practice at the pace that lets you notice mistakes.',
+    'End by writing down where to start next time.',
+  ].map((text, i) => ({ id: 'starter-' + (i + 1), text, author: '' }));
+  return { playlist, quotes, loop: false, muted: false, volume: 45 };
+}
 
 class RequestError extends Error {
   constructor(status, message) {
@@ -137,6 +158,42 @@ function settingsFields(data) {
   return { theme: choice(data.theme, ['light', 'dark'], 'theme'), sidebarCollapsed: data.sidebarCollapsed };
 }
 
+function wholeNumber(value, min, max, label) {
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    invalid(label + ' must be a whole number between ' + min + ' and ' + max + '.');
+  }
+  return value;
+}
+
+function focusPreferences(data) {
+  if (typeof data.loop !== 'boolean' || typeof data.muted !== 'boolean') invalid('Invalid playback settings.');
+  return { loop: data.loop, muted: data.muted, volume: wholeNumber(data.volume, 0, 100, 'Volume') };
+}
+
+function videoFields(data) {
+  const title = string(data.title, 'Title', 160, true).trim();
+  const video = youtubeId(string(data.url, 'YouTube URL', 2048, true));
+  if (!video) invalid('Enter a YouTube URL for an individual video.');
+  return { title, url: 'https://www.youtube.com/watch?v=' + video };
+}
+
+function quoteFields(data) {
+  return { text: string(data.text, 'Quote', 400, true).trim(), author: string(data.author, 'Author', 100).trim() };
+}
+
+function sessionFields(data) {
+  const date = calendarDate(data.date, 'study date');
+  if (!date) invalid('Choose a study date.');
+  return {
+    date,
+    durationMinutes: wholeNumber(data.durationMinutes, 1, Number.MAX_SAFE_INTEGER, 'Study minutes'),
+    subjectId: identifier(data.subjectId, 'subject'),
+    taskId: data.taskId == null || data.taskId === '' ? null : identifier(data.taskId, 'task'),
+    method: choice(data.method, [...Object.keys(methods), 'manual'], 'study method'),
+    timestamp: timestamp(data.timestamp),
+  };
+}
+
 function fileName(value) {
   const name = path.win32.basename(string(value, 'File name', 512, true)).replace(/[\u0000-\u001f\u007f]/g, '').trim();
   if (!name || name === '.' || name === '..') invalid('Invalid file name.');
@@ -172,7 +229,10 @@ function starterWorkspace() {
     id: randomUUID(), subjectId: subjects[subject].id, title, status, priority,
     startDate: '', deadline: date(offset), estimatedMinutes, notes: '', createdAt,
   }));
-  return { version, subjects, tasks, resources: [], settings: defaultSettings(), roadmapOrder: [] };
+  return {
+    version, subjects, tasks, resources: [], settings: defaultSettings(), roadmapOrder: [],
+    focus: defaultFocus(), studySessions: [],
+  };
 }
 
 async function writeWorkspace(workspace) {
@@ -217,8 +277,10 @@ try {
   workspace = starterWorkspace();
   await writeWorkspace(workspace);
 }
-if (workspace.roadmapOrder == null) {
-  workspace.roadmapOrder = [];
+if (workspace.roadmapOrder == null || workspace.focus == null || workspace.studySessions == null) {
+  workspace.roadmapOrder ??= [];
+  workspace.focus ??= defaultFocus();
+  workspace.studySessions ??= [];
   await writeWorkspace(workspace);
 }
 
@@ -312,6 +374,74 @@ app.post('/api/import', jsonBackup, async (req, res) => {
 });
 app.use('/api', express.json({ limit: '512kb' }));
 app.get('/api/workspace', (_req, res) => res.json(publicWorkspace(workspace)));
+
+app.patch('/api/focus', async (req, res) => {
+  const settings = await update(draft => {
+    const fields = focusPreferences({ ...draft.focus, ...object(req.body) });
+    Object.assign(draft.focus, fields);
+    return fields;
+  });
+  res.json(settings);
+});
+
+for (const [collection, fields] of [['playlist', videoFields], ['quotes', quoteFields]]) {
+  const base = '/api/focus/' + collection;
+  app.post(base, async (req, res) => {
+    const item = await update(draft => {
+      const record = { id: randomUUID(), ...fields(object(req.body)) };
+      draft.focus[collection].push(record);
+      return record;
+    });
+    res.status(201).json(item);
+  });
+  app.route(base + '/:id').patch(async (req, res) => {
+    const item = await update(draft => {
+      const record = find(draft.focus[collection], req.params.id);
+      Object.assign(record, fields({ ...record, ...object(req.body) }));
+      return record;
+    });
+    res.json(item);
+  }).delete(async (req, res) => {
+    await update(draft => {
+      const list = draft.focus[collection];
+      const item = find(list, req.params.id);
+      list.splice(list.indexOf(item), 1);
+    });
+    res.sendStatus(204);
+  });
+}
+
+app.patch('/api/focus/playlist/:id/move', async (req, res) => {
+  const offset = choice(object(req.body).offset, [-1, 1], 'playlist move');
+  const playlist = await update(draft => {
+    const list = draft.focus.playlist;
+    const index = list.indexOf(find(list, req.params.id));
+    const next = index + offset;
+    if (next >= 0 && next < list.length) [list[index], list[next]] = [list[next], list[index]];
+    return list;
+  });
+  res.json(playlist);
+});
+
+app.post('/api/study-sessions', async (req, res) => {
+  const body = object(req.body);
+  const id = body.id == null ? randomUUID() : identifier(body.id, 'session ID');
+  const fields = sessionFields(body);
+  const { item, created } = await update(draft => {
+    const existing = draft.studySessions.find(record => record.id === id);
+    if (existing) {
+      if (Object.entries(fields).some(([key, value]) => existing[key] !== value)) {
+        throw new RequestError(409, 'This study session ID is already in use.');
+      }
+      return { item: existing, created: false };
+    }
+    // Preserve the original subject and task even if either changes during a session.
+    const item = { id, ...fields };
+    draft.studySessions.push(item);
+    return { item, created: true };
+  });
+  res.status(created ? 201 : 200).json(item);
+});
 
 function roadmapIds(value, tasks) {
   if (!Array.isArray(value)) invalid('Roadmap order must be a list of task IDs.');
@@ -514,7 +644,7 @@ app.get('/api/export', async (_req, res) => {
   res.attachment('study-desk-backup.json').json(backup);
 });
 
-function importRecords(input, label, fields) {
+function uniqueRecords(input, label, fields) {
   if (!Array.isArray(input)) invalid(label + ' must be a list.');
   const ids = new Set();
   return input.map(value => {
@@ -522,8 +652,12 @@ function importRecords(input, label, fields) {
     const id = identifier(item.id, label + ' ID');
     if (ids.has(id)) invalid('Duplicate ID in ' + label.toLowerCase() + '.');
     ids.add(id);
-    return { id, ...fields(item), createdAt: timestamp(item.createdAt) };
+    return { id, ...fields(item) };
   });
+}
+
+function importRecords(input, label, fields) {
+  return uniqueRecords(input, label, item => ({ ...fields(item), createdAt: timestamp(item.createdAt) }));
 }
 
 async function restoreWorkspace(input, draft, addedFiles) {
@@ -536,6 +670,13 @@ async function restoreWorkspace(input, draft, addedFiles) {
   restored.tasks = importRecords(input.tasks, 'Tasks', item => taskFields(item, restored));
   restored.roadmapOrder = input.roadmapOrder ?? [];
   roadmapIds(restored.roadmapOrder, restored.tasks);
+  const focus = { ...defaultFocus(), ...object(input.focus ?? {}) };
+  restored.focus = {
+    ...focusPreferences(focus),
+    playlist: uniqueRecords(focus.playlist, 'Playlist', videoFields),
+    quotes: uniqueRecords(focus.quotes, 'Quotes', quoteFields),
+  };
+  restored.studySessions = uniqueRecords(input.studySessions ?? [], 'Study sessions', sessionFields);
   const fileSources = new Map();
   restored.resources = importRecords(input.resources, 'Resources', item => {
     const type = choice(item.type, ['link', 'file'], 'resource type');

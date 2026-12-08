@@ -1,4 +1,5 @@
 import { colors, html, icon, option, priorities, refreshIcons, statuses, subjectIcons } from './ui.js';
+import { studyDate } from './study.js';
 
 const dialog = document.querySelector('#editor');
 let submitHandler;
@@ -82,8 +83,39 @@ export function materialForm(subject, tasks, resource = {}, editing = false, loc
 }
 
 export function importForm() {
-  return '<p class="dialog-note full-field">Restoring a backup replaces the current subjects, tasks, materials, and settings.</p>' +
+  return '<p class="dialog-note full-field">Restoring a backup replaces the current workspace, including study history and Focus Studio settings.</p>' +
     field('backup', 'Backup file', '<input id="editor-backup" type="file" name="backup" accept=".json,application/json" required autofocus>', 'full-field');
+}
+
+export function videoForm(video = {}) {
+  return field('title', 'Title', input('title', video.title, 'maxlength="160" required autofocus placeholder="e.g. Rainy study room"'), 'full-field') +
+    field('url', 'YouTube URL', input('url', video.url, 'type="url" maxlength="2048" required placeholder="https://www.youtube.com/watch?v=…"'), 'full-field');
+}
+
+export function quoteForm(quote = {}) {
+  return field('quote', 'Quote', '<textarea id="editor-quote" name="text" rows="4" maxlength="400" required autofocus>' +
+    html(quote.text) + '</textarea>', 'full-field') +
+    field('author', 'Author (optional)', input('author', quote.author, 'maxlength="100"'), 'full-field');
+}
+
+export function studySubjects(subjects, current) {
+  return option('', 'Choose a subject', current) + subjects.map(subject => option(subject.id, subject.name, current)).join('');
+}
+
+export function studyTasks(tasks, subjectId, current) {
+  return option('', 'No task', current) + tasks
+    .filter(task => task.subjectId === subjectId)
+    .map(task => option(task.id, task.title, current)).join('');
+}
+
+export function manualSessionForm(data, date = studyDate()) {
+  return field('study-date', 'Study date', '<input id="editor-study-date" name="date" type="date" value="' +
+    html(date) + '" max="' + studyDate() + '" required autofocus>') +
+    field('study-minutes', 'Minutes studied', '<input id="editor-study-minutes" name="durationMinutes" type="number" min="1" max="1440" step="1" required>') +
+    field('study-subject', 'Subject', '<select id="editor-study-subject" name="subjectId" required>' +
+    studySubjects(data.subjects, '') + '</select>', 'full-field') +
+    field('study-task', 'Task (optional)', '<select id="editor-study-task" name="taskId" disabled>' +
+    studyTasks(data.tasks, '', '') + '</select>', 'full-field');
 }
 
 export function openEditor({ title, content, submit = 'Save changes', danger = false, deleteAction, onSubmit, focusAfterClose }) {
