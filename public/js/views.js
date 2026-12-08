@@ -6,14 +6,14 @@ import {
 const upcomingDeadline = task => task.status !== 'Done' && task.deadline >= dateKey();
 const soon = task => upcomingDeadline(task) && task.deadline <= dateKey(6);
 
-function checkbox(task) {
+export function taskCheckbox(task) {
   return '<input class="task-check" type="checkbox" data-toggle-task="' + html(task.id) + '"' +
     (task.status === 'Done' ? ' checked' : '') + ' aria-label="Mark ' + html(task.title) +
     (task.status === 'Done' ? ' incomplete' : ' complete') + '">';
 }
 
 function taskTitle(task, mobileSubject) {
-  return '<div class="task-name">' + checkbox(task) + '<div><a class="' + (task.status === 'Done' ? 'completed-title' : '') +
+  return '<div class="task-name">' + taskCheckbox(task) + '<div><a class="' + (task.status === 'Done' ? 'completed-title' : '') +
     '" href="#/tasks/' + html(task.id) + '">' + html(task.title) + '</a>' +
     (mobileSubject ? '<small class="dashboard-mobile-subject">' + html(mobileSubject.name) + '</small>' : '') + '</div></div>';
 }
@@ -73,7 +73,7 @@ export function dashboard(data) {
     '</section>';
 }
 
-function pageHeading(title, description, { art = '', controls = '' } = {}) {
+export function pageHeading(title, description, { art = '', controls = '' } = {}) {
   return '<div class="page-heading"><div class="page-heading-copy">' + art + '<div><h1>' + html(title) +
     '</h1>' + (description ? '<p>' + html(description) + '</p>' : '') + '</div></div>' + controls + '</div>';
 }
@@ -120,7 +120,7 @@ export function allTasks(data, filters) {
         action('New subject', 'new-subject', { glyph: 'plus', style: 'primary' })));
 }
 
-function materialList(items, data, subject, task) {
+export function materialList(items, data, subject, task) {
   const entries = items.map(item => {
     const isFile = item.type === 'file';
     const attachedTask = item.taskId && !task && data.tasks.find(entry => entry.id === item.taskId);
@@ -184,7 +184,6 @@ export function taskPage(data, task) {
 }
 
 export const placeholders = {
-  roadmap: { title: 'Roadmap', glyph: 'route', description: 'Phase 2 will add study milestones and long-term planning.' },
   focus: { title: 'Focus Studio', glyph: 'timer', description: 'Phase 3 will add timed sessions for focused study.' },
   analytics: { title: 'Analytics & Heatmap', glyph: 'chart-no-axes-column', description: 'Phase 3 will add activity history and study progress trends.' },
 };

@@ -5,6 +5,7 @@ import { constants } from 'node:fs';
 import { copyFile, lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sequenceTasks } from './public/js/roadmap-order.js';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(root, process.env.STUDY_DESK_DATA_DIR || 'data');
@@ -171,7 +172,7 @@ function starterWorkspace() {
     id: randomUUID(), subjectId: subjects[subject].id, title, status, priority,
     startDate: '', deadline: date(offset), estimatedMinutes, notes: '', createdAt,
   }));
-  return { version, subjects, tasks, resources: [], settings: defaultSettings() };
+  return { version, subjects, tasks, resources: [], settings: defaultSettings(), roadmapOrder: [] };
 }
 
 async function writeWorkspace(workspace) {
@@ -214,6 +215,10 @@ try {
 } catch (error) {
   if (error.code !== 'ENOENT') throw error;
   workspace = starterWorkspace();
+  await writeWorkspace(workspace);
+}
+if (workspace.roadmapOrder == null) {
+  workspace.roadmapOrder = [];
   await writeWorkspace(workspace);
 }
 
@@ -308,6 +313,32 @@ app.post('/api/import', jsonBackup, async (req, res) => {
 app.use('/api', express.json({ limit: '512kb' }));
 app.get('/api/workspace', (_req, res) => res.json(publicWorkspace(workspace)));
 
+function roadmapIds(value, tasks) {
+  if (!Array.isArray(value)) invalid('Roadmap order must be a list of task IDs.');
+  const ids = new Set(tasks.map(task => task.id));
+  const seen = new Set();
+  for (const id of value) {
+    identifier(id, 'roadmap task');
+    if (!ids.has(id)) invalid('The roadmap contains a task that no longer exists.');
+    if (seen.has(id)) invalid('A task can appear only once in the roadmap order.');
+    seen.add(id);
+  }
+  return seen;
+}
+
+app.patch('/api/roadmap/order', async (req, res) => {
+  const { roadmapOrder } = object(req.body);
+  const order = await update(draft => {
+    const moved = roadmapIds(roadmapOrder, draft.tasks);
+    if (moved.size < 2) invalid('Choose at least two tasks to reorder.');
+    const replacements = roadmapOrder.values();
+    draft.roadmapOrder = sequenceTasks(draft.tasks, draft.roadmapOrder)
+      .map(task => moved.has(task.id) ? replacements.next().value : task.id);
+    return draft.roadmapOrder;
+  });
+  res.json({ roadmapOrder: order });
+});
+
 for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]]) {
   const base = '/api/' + name;
   app.get(base, (req, res) => {
@@ -319,6 +350,10 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
   app.post(base, async (req, res) => {
     const item = await update(draft => {
       const record = newRecord(fields(object(req.body), draft));
+      if (name === 'tasks' && draft.roadmapOrder.length) {
+        draft.roadmapOrder = sequenceTasks(draft.tasks, draft.roadmapOrder).map(task => task.id);
+        draft.roadmapOrder.push(record.id);
+      }
       draft[name].push(record);
       return record;
     });
@@ -347,6 +382,8 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
       } else {
         draft.resources = draft.resources.filter(item => item.taskId !== id);
       }
+      const taskIds = new Set(draft.tasks.map(task => task.id));
+      draft.roadmapOrder = draft.roadmapOrder.filter(taskId => taskIds.has(taskId));
     });
     res.sendStatus(204);
   });
@@ -497,6 +534,8 @@ async function restoreWorkspace(input, draft, addedFiles) {
     settings: settingsFields({ ...defaultSettings(), ...object(input.settings) }),
   };
   restored.tasks = importRecords(input.tasks, 'Tasks', item => taskFields(item, restored));
+  restored.roadmapOrder = input.roadmapOrder ?? [];
+  roadmapIds(restored.roadmapOrder, restored.tasks);
   const fileSources = new Map();
   restored.resources = importRecords(input.resources, 'Resources', item => {
     const type = choice(item.type, ['link', 'file'], 'resource type');

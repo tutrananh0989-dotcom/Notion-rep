@@ -1,7 +1,8 @@
 import { exportBackup, importBackup, request } from './api.js';
 import { importForm, materialForm, openEditor, subjectForm, taskForm } from './forms.js';
+import { roadmapDrawer, roadmapPage, roadmapTasks } from './roadmap.js';
 import { action, empty, html, icon, iconAction, refreshIcons, subjectMark, subjectUrl } from './ui.js';
-import { allTasks, dashboard, placeholder, placeholders, settingsPage, subjectPage, taskList, taskPage } from './views.js';
+import { allTasks, dashboard, materialList, placeholder, placeholders, settingsPage, subjectPage, taskList, taskPage } from './views.js';
 
 const main = document.querySelector('main');
 const subjectNav = document.querySelector('#subject-nav');
@@ -10,12 +11,18 @@ const topbarActions = document.querySelector('#topbar-actions');
 const themeButton = document.querySelector('#theme-toggle');
 const sidebarButton = document.querySelector('.sidebar-toggle');
 const toast = document.querySelector('#toast');
+const drawer = document.querySelector('#roadmap-drawer');
 const mobile = matchMedia('(max-width: 760px)');
 const filters = { search: '', status: '', priority: '' };
+const roadmap = { subjectId: '', mode: 'auto', view: 'timeline', scale: 'week', adding: false };
 let data;
 let sidebarOpen = false;
 let toastTimer;
 let writes = Promise.resolve();
+let drawerReturnFocus;
+let drawerMaterialMarkup;
+let dragRow;
+let dropRow;
 
 function route() {
   const [section, id, tab] = location.hash.slice(1).split('/').filter(Boolean);
@@ -23,7 +30,7 @@ function route() {
     return { section, id, tab: ['notes', 'materials'].includes(tab) ? tab : 'tasks' };
   }
   if (section === 'tasks' && id) return { section: 'task', id };
-  if (section === 'tasks' || section === 'settings' || Object.hasOwn(placeholders, section)) return { section };
+  if (['tasks', 'roadmap', 'settings'].includes(section) || Object.hasOwn(placeholders, section)) return { section };
   return { section: 'dashboard' };
 }
 
@@ -88,6 +95,11 @@ function render() {
       crumbs = [['All Tasks']];
       content = allTasks(data, filters);
       break;
+    case 'roadmap':
+      if (roadmap.subjectId && !data.subjects.some(item => item.id === roadmap.subjectId)) roadmap.subjectId = '';
+      crumbs = [['Roadmap']];
+      content = roadmapPage(data, roadmap);
+      break;
     case 'settings':
       crumbs = [['Settings']];
       content = settingsPage(data.settings);
@@ -103,17 +115,33 @@ function render() {
   document.title = crumbs.at(-1)[0] + ' · Study Desk';
   const active = document.activeElement;
   const selector = focusSelector(active);
+  const previousChart = main.querySelector('#roadmap-gantt');
+  const chartScroll = previousChart?.scrollLeft;
+  const previousQuickAdd = main.querySelector('#roadmap-quick-add');
   renderChrome(current, crumbs);
   main.innerHTML = content || empty('book-open', 'This item is missing', 'It may have been removed from the workspace.',
     '<a class="button" href="#/">Go to dashboard</a>');
+  const chart = main.querySelector('#roadmap-gantt');
+  if (chart && previousChart?.dataset.scrollKey === chart.dataset.scrollKey) chart.scrollLeft = chartScroll;
+  const quickAdd = main.querySelector('#roadmap-quick-add');
+  if (quickAdd && previousQuickAdd) {
+    for (const [name, value] of new FormData(previousQuickAdd)) {
+      if (name !== 'subjectId' || data.subjects.some(item => item.id === value)) quickAdd.elements[name].value = value;
+    }
+    quickAdd.inert = previousQuickAdd.inert;
+  }
+  syncRoadmapDrawer();
   refreshIcons();
   if (selector && !active.isConnected) (document.querySelector(selector) || main).focus({ preventScroll: true });
 }
 
 function focusSelector(active) {
   if (active.id) return '#' + CSS.escape(active.id);
-  if (active.dataset.action) return '[data-action="' + CSS.escape(active.dataset.action) +
-    '"][data-id="' + CSS.escape(active.dataset.id || '') + '"]';
+  if (active.dataset.action) {
+    const action = '[data-action="' + CSS.escape(active.dataset.action) + '"]';
+    return active.dataset.id == null ? action : action + '[data-id="' + CSS.escape(active.dataset.id) + '"]';
+  }
+  if (active.form?.id === 'roadmap-quick-add' && active.name) return '#roadmap-quick-add [name="' + CSS.escape(active.name) + '"]';
   if (active.dataset.toggleTask) return '[data-toggle-task="' + CSS.escape(active.dataset.toggleTask) + '"]';
   return '';
 }
@@ -184,10 +212,12 @@ function editTask(task, subjectId) {
 function editMaterial(subjectId, taskId, resource) {
   const subject = data.subjects.find(item => item.id === subjectId);
   const tasks = data.tasks.filter(item => item.subjectId === subjectId);
+  const lockedTaskId = drawer.open && drawer.dataset.taskId === taskId ? taskId : undefined;
   openEditor({
     title: resource ? 'Edit material' : 'Add material',
-    content: materialForm(subject, tasks, resource ?? { taskId }, Boolean(resource)),
+    content: materialForm(subject, tasks, resource ?? { taskId }, Boolean(resource), lockedTaskId),
     submit: resource ? 'Save changes' : 'Add material',
+    focusAfterClose: lockedTaskId ? drawerAttachmentButton : undefined,
     onSubmit: form => save('resources', resource?.id, form.get('type') === 'file' ? form : Object.fromEntries(form),
       resource ? 'Material saved.' : 'Material added.'),
   });
@@ -202,6 +232,7 @@ function confirmDelete(collection, item) {
   };
   openEditor({
     title: 'Delete ' + label + '?', danger: true, submit: 'Delete ' + label,
+    focusAfterClose: drawer.open ? drawerAttachmentButton : undefined,
     content: '<p class="dialog-note full-field">Delete <strong>' + html(item.name || item.title) + '</strong>?' +
       effects[collection] + '</p>',
     onSubmit: () => mutate(() => request('/' + collection + '/' + item.id, { method: 'DELETE' }),
@@ -225,6 +256,69 @@ function filterTasks() {
   refreshIcons();
 }
 
+function setRoadmapView(field, value) {
+  roadmap[field] = value;
+  render();
+}
+
+function toggleRoadmapAdd(adding) {
+  roadmap.adding = adding;
+  render();
+  main.querySelector(adding ? '#roadmap-quick-add [name="title"]' : '[data-action="roadmap-add"]')?.focus();
+}
+
+function openRoadmapTask(id, opener) {
+  const task = data.tasks.find(item => item.id === id);
+  if (!task || drawer.open) return;
+  const subject = data.subjects.find(item => item.id === task.subjectId);
+  drawerReturnFocus = focusSelector(opener);
+  drawerMaterialMarkup = undefined;
+  drawer.dataset.taskId = id;
+  drawer.innerHTML = roadmapDrawer(task, subject);
+  drawer.showModal();
+  syncRoadmapDrawer();
+  refreshIcons();
+}
+
+function syncRoadmapDrawer() {
+  if (!drawer.open) return;
+  const task = data.tasks.find(item => item.id === drawer.dataset.taskId);
+  if (!task) return drawer.close();
+  const subject = data.subjects.find(item => item.id === task.subjectId);
+  const items = data.resources.filter(item => item.taskId === task.id);
+  const markup = materialList(items, data, subject, task);
+  if (markup === drawerMaterialMarkup) return;
+  drawer.querySelector('#roadmap-materials').innerHTML = markup;
+  drawerMaterialMarkup = markup;
+}
+
+function drawerAttachmentButton() {
+  return drawer.querySelector('[data-action="new-task-resource"]');
+}
+
+function moveRoadmapTask(id, { offset, anchor, after }) {
+  const { subjectId } = roadmap;
+  if (roadmap.mode !== 'manual') return;
+  const focus = document.activeElement;
+  return mutate(() => {
+    const order = roadmapTasks(data, subjectId, true).map(task => task.id);
+    const from = order.indexOf(id);
+    if (from === -1 || (anchor && (anchor === id || !order.includes(anchor)))) return;
+    order.splice(from, 1);
+    const to = anchor ? order.indexOf(anchor) + Number(after) : from + offset;
+    if (to === from || to < 0 || to > order.length) return;
+    order.splice(to, 0, id);
+    const moved = order.slice(Math.min(from, to), Math.max(from, to) + 1);
+    return request('/roadmap/order', { method: 'PATCH', body: { roadmapOrder: moved } });
+  }).then(result => {
+    if (!result) return;
+    if (!focus.isConnected && document.activeElement === main) {
+      main.querySelector('[data-action="open-roadmap-task"][data-id="' + CSS.escape(id) + '"]')?.focus();
+    }
+    notify('Roadmap order saved.');
+  });
+}
+
 const actions = {
   reload: load,
   sidebar: () => {
@@ -241,6 +335,15 @@ const actions = {
   'new-subject': () => editSubject(),
   'edit-subject': id => editSubject(data.subjects.find(item => item.id === id)),
   'new-task': id => editTask(null, id),
+  'roadmap-add': () => toggleRoadmapAdd(true),
+  'roadmap-cancel-add': () => toggleRoadmapAdd(false),
+  'roadmap-mode': value => setRoadmapView('mode', value),
+  'roadmap-view': value => setRoadmapView('view', value),
+  'roadmap-scale': value => setRoadmapView('scale', value),
+  'open-roadmap-task': openRoadmapTask,
+  'close-roadmap-task': () => drawer.close(),
+  'roadmap-move-up': id => moveRoadmapTask(id, { offset: -1 }),
+  'roadmap-move-down': id => moveRoadmapTask(id, { offset: 1 }),
   'edit-task': id => editTask(data.tasks.find(item => item.id === id)),
   'delete-task': id => confirmDelete('tasks', data.tasks.find(item => item.id === id)),
   'new-resource': id => editMaterial(id),
@@ -267,6 +370,8 @@ const actions = {
 
 window.addEventListener('hashchange', () => {
   sidebarOpen = false;
+  roadmap.adding = false;
+  if (drawer.open) drawer.close();
   Object.assign(filters, { search: '', status: '', priority: '' });
   render();
   window.scrollTo(0, 0);
@@ -292,7 +397,7 @@ document.addEventListener('click', async event => {
   const target = event.target.closest('[data-action]');
   if (!target) return;
   try {
-    await actions[target.dataset.action]?.(target.dataset.id);
+    await actions[target.dataset.action]?.(target.dataset.id, target);
   } catch (error) {
     notify(error.message, true);
   }
@@ -311,10 +416,12 @@ document.addEventListener('input', event => {
     filters.search = event.target.value;
     filterTasks();
   }
+  if (event.target.id === 'roadmap-task-notes') drawer.querySelector('.roadmap-notes-feedback').textContent = '';
 });
 
 document.addEventListener('change', async event => {
   const target = event.target;
+  if (target.id === 'roadmap-subject') setRoadmapView('subjectId', target.value);
   if (target.id === 'task-status' || target.id === 'task-priority') {
     filters[target.id.replace('task-', '')] = target.value;
     filterTasks();
@@ -332,7 +439,115 @@ document.addEventListener('change', async event => {
   }
 });
 
+drawer.addEventListener('click', event => {
+  if (event.target === drawer) drawer.close();
+});
+
+drawer.addEventListener('close', () => {
+  if (route().section !== 'roadmap') return;
+  const target = drawerReturnFocus && main.querySelector(drawerReturnFocus);
+  (target || main).focus({ preventScroll: true });
+});
+
+function clearDropTarget() {
+  dropRow?.removeAttribute('data-drop');
+  dropRow = undefined;
+}
+
+function endRoadmapDrag() {
+  dragRow?.classList.remove('roadmap-dragging');
+  dragRow = undefined;
+  clearDropTarget();
+}
+
+main.addEventListener('dragstart', event => {
+  if (!event.target.closest('.roadmap-grip')) return;
+  dragRow = event.target.closest('[data-roadmap-row]');
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', dragRow.dataset.roadmapRow);
+  event.dataTransfer.setDragImage(dragRow, 24, 24);
+  dragRow.classList.add('roadmap-dragging');
+});
+
+main.addEventListener('dragover', event => {
+  if (!dragRow?.isConnected) return;
+  const row = event.target.closest('[data-roadmap-row]');
+  if (row !== dropRow) clearDropTarget();
+  if (!row || row === dragRow) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'move';
+  const { top, height } = row.getBoundingClientRect();
+  row.dataset.drop = event.clientY > top + height / 2 ? 'after' : 'before';
+  dropRow = row;
+});
+
+main.addEventListener('dragleave', event => {
+  if (dropRow && !dropRow.contains(event.relatedTarget)) clearDropTarget();
+});
+
+main.addEventListener('drop', async event => {
+  const target = event.target.closest('[data-roadmap-row]');
+  if (!dragRow?.isConnected || !target || target === dragRow) return;
+  event.preventDefault();
+  const id = dragRow.dataset.roadmapRow;
+  const anchor = target.dataset.roadmapRow;
+  const { top, height } = target.getBoundingClientRect();
+  const after = event.clientY > top + height / 2;
+  endRoadmapDrag();
+  try {
+    await moveRoadmapTask(id, { anchor, after });
+  } catch (error) {
+    notify(error.message, true);
+  }
+});
+
+main.addEventListener('dragend', endRoadmapDrag);
+
+async function addRoadmapTask(form) {
+  if (form.inert) return;
+  const fields = Object.fromEntries(new FormData(form));
+  const subject = data.subjects.find(item => item.id === fields.subjectId);
+  form.inert = true;
+  form.querySelector('.form-error').hidden = true;
+  try {
+    await mutate(() => request('/tasks', { method: 'POST', body: fields }), 'Task added to ' + subject.name + '.', () => {
+      roadmap.adding = false;
+    });
+    if (route().section === 'roadmap') main.querySelector('[data-action="roadmap-add"]')?.focus();
+  } catch (error) {
+    const currentForm = main.querySelector('#roadmap-quick-add');
+    if (!currentForm) return;
+    currentForm.inert = false;
+    const output = currentForm.querySelector('.form-error');
+    output.textContent = error.message;
+    output.hidden = false;
+    currentForm.elements.title.focus();
+  }
+}
+
+async function saveRoadmapNotes(form) {
+  const button = form.querySelector('button[type="submit"]');
+  const feedback = form.querySelector('.roadmap-notes-feedback');
+  const notes = form.elements.notes.value;
+  button.disabled = true;
+  feedback.textContent = '';
+  feedback.classList.remove('form-error');
+  try {
+    await save('tasks', drawer.dataset.taskId, { notes });
+    if (form.elements.notes.value === notes) feedback.textContent = 'Notes saved.';
+  } catch (error) {
+    feedback.textContent = error.message;
+    feedback.classList.add('form-error');
+  } finally {
+    button.disabled = false;
+  }
+}
+
 document.addEventListener('submit', async event => {
+  if (event.target.id === 'roadmap-quick-add' || event.target.id === 'roadmap-notes') {
+    event.preventDefault();
+    return event.target.id === 'roadmap-quick-add' ? addRoadmapTask(event.target) : saveRoadmapNotes(event.target);
+  }
   if (event.target.id !== 'notes-form') return;
   event.preventDefault();
   const form = event.target;

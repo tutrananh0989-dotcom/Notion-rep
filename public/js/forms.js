@@ -3,6 +3,7 @@ import { colors, html, icon, option, priorities, refreshIcons, statuses, subject
 const dialog = document.querySelector('#editor');
 let submitHandler;
 let returnFocus;
+let fallbackFocus;
 let submitting = false;
 
 function field(name, label, control, style = '') {
@@ -46,14 +47,29 @@ export function taskForm(subjects, task = {}) {
     field('notes', 'Notes', textarea('notes', task.notes, 'maxlength="100000" rows="3" placeholder="Add details or a checklist"'), 'full-field');
 }
 
-export function materialForm(subject, tasks, resource = {}, editing = false) {
-  const attachment = option('', 'Subject only', resource.taskId ?? '') +
-    tasks.map(task => option(task.id, task.title, resource.taskId)).join('');
+export function quickTaskForm(subjects, subjectId) {
+  return '<form id="roadmap-quick-add" class="roadmap-quick-add">' +
+    '<label class="field"><span>Task title</span><input name="title" maxlength="160" required placeholder="e.g. Review chapter 2"></label>' +
+    '<label class="field"><span>Subject</span><select name="subjectId" required>' +
+    subjects.map(subject => option(subject.id, subject.name, subjectId)).join('') + '</select></label>' +
+    '<label class="field"><span>Start date</span><input name="startDate" type="date"></label>' +
+    '<label class="field"><span>Deadline</span><input name="deadline" type="date"></label>' +
+    '<label class="field"><span>Priority</span><select name="priority">' +
+    priorities.map(priority => option(priority, priority, 'Medium')).join('') + '</select></label>' +
+    '<p class="form-error full-field" role="alert" hidden></p><div class="roadmap-form-actions full-field">' +
+    '<button type="button" class="button" data-action="roadmap-cancel-add">Cancel</button>' +
+    '<button type="submit" class="button primary">Add task</button></div></form>';
+}
+
+export function materialForm(subject, tasks, resource = {}, editing = false, lockedTaskId) {
   const typeControl = editing ? '' : field('type', 'Material type',
     '<select id="editor-type" name="type" data-material-type>' + option('link', 'Web link', 'link') +
     option('file', 'Local file') + '</select>', 'full-field');
   const attachmentControls = '<input type="hidden" name="subjectId" value="' + html(subject.id) + '">' +
-    field('taskId', 'Attach to', '<select id="editor-taskId" name="taskId">' + attachment + '</select>', 'full-field');
+    (lockedTaskId ? '<input type="hidden" name="taskId" value="' + html(lockedTaskId) + '">' :
+      field('taskId', 'Attach to', '<select id="editor-taskId" name="taskId">' +
+        option('', 'Subject only', resource.taskId ?? '') +
+        tasks.map(task => option(task.id, task.title, resource.taskId)).join('') + '</select>', 'full-field'));
   const url = field('url', 'Web URL',
     input('url', resource.url, 'type="url" maxlength="2048" required placeholder="https://example.com"'), 'full-field');
   return typeControl +
@@ -70,9 +86,10 @@ export function importForm() {
     field('backup', 'Backup file', '<input id="editor-backup" type="file" name="backup" accept=".json,application/json" required autofocus>', 'full-field');
 }
 
-export function openEditor({ title, content, submit = 'Save changes', danger = false, deleteAction, onSubmit }) {
+export function openEditor({ title, content, submit = 'Save changes', danger = false, deleteAction, onSubmit, focusAfterClose }) {
   if (dialog.open) return;
   returnFocus = document.activeElement;
+  fallbackFocus = focusAfterClose;
   submitHandler = onSubmit;
   dialog.innerHTML = '<form class="editor-form"><header class="dialog-header"><h2 id="dialog-heading">' + html(title) +
     '</h2><button type="button" class="icon-button" data-close-editor aria-label="Close dialog" title="Close dialog">' +
@@ -92,7 +109,7 @@ export function openEditor({ title, content, submit = 'Save changes', danger = f
 
 function closeEditor() {
   dialog.close();
-  if (returnFocus?.isConnected) returnFocus.focus();
+  (returnFocus?.isConnected ? returnFocus : fallbackFocus?.())?.focus();
 }
 
 dialog.addEventListener('click', event => {
