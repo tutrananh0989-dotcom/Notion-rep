@@ -1,0 +1,230 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+
+let directory, server, origin;
+before(async () => {
+  directory = await mkdtemp(path.join(tmpdir(), 'study-desk-test-'));
+  await startServer();
+});
+async function startServer() {
+  server = spawn(process.execPath, ['server.js'], {
+    env: { ...process.env, STUDY_DESK_DATA_DIR: directory, PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const [chunk] = await Promise.race([
+    once(server.stdout, 'data'), once(server, 'exit').then(() => { throw Error('Server exited during startup'); }),
+  ]);
+  origin = chunk.toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0];
+}
+async function stopServer() {
+  if (server && server.exitCode === null && server.signalCode === null) {
+    const exited = once(server, 'exit');
+    server.kill();
+    await exited;
+  }
+}
+after(async () => {
+  await stopServer();
+  if (directory) await rm(directory, { recursive: true, force: true });
+});
+
+async function api(method, route, status, body) {
+  const multipart = body instanceof FormData;
+  const response = await fetch(origin + '/api' + route, {
+    method, headers: multipart || body === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: multipart ? body : JSON.stringify(body),
+  });
+  const result = response.status === 204 ? null : await response.json();
+  assert.equal(response.status, status, method + ' ' + route + ' ' + JSON.stringify(result));
+  if (status >= 400) assert.equal(typeof result.error, 'string');
+  return result;
+}
+
+test('API collections, item routes and replacement reject invalid inputs without changing the workspace', async () => {
+  const before = await api('GET', '/workspace', 200);
+  for (const [collection, id] of [['subjects', before.subjects[0].id], ['tasks', before.tasks[0].id],
+    ['focus/quotes', before.focus.quotes[0].id], ['focus/playlist', before.focus.playlist[0].id], ['resources', null]]) {
+    await api('POST', '/' + collection, 400, {});
+    const methods = collection.startsWith('focus') ? ['PATCH', 'DELETE'] : ['GET', 'PATCH', 'PUT', 'DELETE'];
+    for (const method of methods) {
+      await api(method, '/' + collection + '/unknown', 404);
+      await api(method, '/' + collection + '/bad%20id', 400);
+    }
+    if (id) await api('PATCH', '/' + collection + '/' + id, 400);
+  }
+  for (const [method, route] of [
+    ['POST', '/import'], ['POST', '/study-sessions'], ['POST', '/workspace/reset'], ['POST', '/workspace/sample'],
+    ['PATCH', '/settings'], ['POST', '/settings'], ['PUT', '/settings'], ['PATCH', '/focus'], ['PATCH', '/roadmap/order'],
+    ['PATCH', '/focus/playlist/study/move'],
+  ]) await api(method, route, 400);
+  await api('PUT', '/tasks/' + before.tasks[0].id, 400, {});
+  await api('PUT', '/subjects/' + before.subjects[0].id, 400, {});
+  await api('PATCH', '/roadmap/order', 400, { roadmapOrder: ['unknown', 'also-unknown'] });
+  await api('PATCH', '/focus/playlist/unknown/move', 404, { offset: 1 });
+  await api('POST', '/tasks', 400, { title: 'Test', subjectId: 'unknown' });
+  const session = { date: '2026-01-02', durationMinutes: 25, method: 'pomodoro', timestamp: '2026-01-02T10:00:00Z' };
+  await api('POST', '/study-sessions', 400, { ...session, subjectId: 'unknown' });
+  await api('POST', '/study-sessions', 400, { ...session, subjectId: before.subjects[0].id, taskId: 'unknown' });
+  await api('GET', '/resources/unknown/file', 404);
+  await api('GET', '/resources/bad%20id/file', 400);
+  await api('GET', '/tasks?subjectId=bad%20id', 400);
+  await api('GET', '/resources?taskId=bad%20id', 400);
+  await api('POST', '/workspace/reset', 400, { confirm: false });
+  await api('GET', '/unknown', 404);
+  assert.deepEqual(await api('GET', '/workspace', 200), before);
+});
+
+test('in-flight Focus sessions keep their original subject after a move and deletion', async () => {
+  const subject = await api('POST', '/subjects', 201, { name: 'Original' });
+  const moved = await api('POST', '/subjects', 201, { name: 'New parent' });
+  const task = await api('POST', '/tasks', 201, { title: 'Reading', subjectId: subject.id });
+  await api('PATCH', '/tasks/' + task.id, 200, { subjectId: moved.id });
+  await api('DELETE', '/subjects/' + subject.id, 204);
+  const record = { id: 'in-flight', subjectId: subject.id, taskId: task.id, date: '2026-01-02',
+    durationMinutes: 25, method: 'pomodoro', timestamp: '2026-01-02T10:00:00Z' };
+  const saved = await api('POST', '/study-sessions', 201, record);
+  assert.deepEqual(await api('POST', '/study-sessions', 200, record), saved);
+  await api('POST', '/study-sessions', 400, { ...record, id: 'offline', method: 'manual' });
+});
+
+test('uploads survive backup and restore, and direct, cascading and workspace deletions remove their bytes', async () => {
+  const files = () => readdir(path.join(directory, 'uploads'));
+  const sample = async () => {
+    const data = await api('POST', '/workspace/sample', 200, { confirm: true });
+    const example = data.resources.find(item => item.type === 'file');
+    const preview = await fetch(origin + example.fileUrl + '?preview=1');
+    assert.match(await preview.text(), /Graph traversal practice/);
+    await api('DELETE', '/resources/' + example.id, 204);
+    return api('GET', '/workspace', 200);
+  };
+  let workspace = await sample();
+  assert.equal(new Set(workspace.studySessions.map(item => item.date)).size, 30);
+  assert.ok(workspace.tasks.every(task => task.startDate && task.deadline >= task.startDate));
+  assert.ok(workspace.resources.every(item => workspace.tasks.some(task => task.id === item.taskId)));
+  async function upload(subjectId, taskId, status) {
+    const form = new FormData();
+    form.set('subjectId', subjectId);
+    if (taskId) form.set('taskId', taskId);
+    form.set('file', new Blob(['study notes']), 'notes.txt');
+    return api('POST', '/resources', status, form);
+  }
+  for (const mode of ['resource', 'task', 'subject', 'import', 'sample', 'reset']) {
+    const task = workspace.tasks[0];
+    const item = await upload(task.subjectId, task.id, 201);
+    const stored = await files();
+    assert.equal(stored.length, 1);
+    await upload('missing', null, 400);
+    assert.deepEqual(await files(), stored);
+    const response = await fetch(origin + item.fileUrl);
+    assert.equal(await response.text(), 'study notes');
+    await api('PUT', '/resources/' + item.id, 400, {});
+    if (mode === 'resource') await api('DELETE', '/resources/' + item.id, 204);
+    if (mode === 'task') await api('DELETE', '/tasks/' + task.id, 204);
+    if (mode === 'subject') await api('DELETE', '/subjects/' + task.subjectId, 204);
+    if (mode === 'import') {
+      const backup = await api('GET', '/export', 200);
+      const invalid = structuredClone(backup);
+      const file = invalid.resources.at(-1);
+      invalid.resources.push({ ...file, id: 'bad-file', fileData: '?' });
+      await api('POST', '/import', 400, invalid);
+      assert.deepEqual(await files(), stored);
+      await api('POST', '/import', 200, backup);
+      assert.deepEqual(await (await fetch(origin + item.fileUrl)).text(), 'study notes');
+      assert.ok(!(await files()).includes(stored[0]));
+      await api('DELETE', '/resources/' + item.id, 204);
+    }
+    if (mode === 'sample') await sample();
+    if (mode === 'reset') {
+      const reset = await api('POST', '/workspace/reset', 200, { confirm: true });
+      for (const key of ['subjects', 'tasks', 'resources', 'inbox', 'studySessions', 'roadmapOrder']) assert.deepEqual(reset[key], []);
+      await api('POST', '/study-sessions', 409, { ...workspace.studySessions[0], workspaceId: workspace.workspaceId });
+    }
+    assert.deepEqual(await files(), []);
+    workspace = await api('GET', '/workspace', 200);
+  }
+});
+
+test('legacy workspace files migrate in place and version 1 backups still restore', async () => {
+  const sample = await api('POST', '/workspace/sample', 200, { confirm: true });
+  const pathToWorkspace = path.join(directory, 'workspace.json');
+  const legacy = JSON.parse(await readFile(pathToWorkspace, 'utf8'));
+  delete legacy.inbox;
+  for (const resource of legacy.resources) {
+    delete resource.tags;
+    delete resource.readingStatus;
+  }
+  for (const task of legacy.tasks) delete task.tags;
+  await stopServer();
+  await writeFile(pathToWorkspace, JSON.stringify(legacy));
+  await startServer();
+  const result = await api('GET', '/workspace', 200);
+  assert.deepEqual(result.inbox, []);
+  assert.deepEqual(result.subjects, sample.subjects);
+  assert.ok(result.tasks.every(item => !item.tags.length));
+  assert.ok(result.resources.every(item => !item.tags.length && item.readingStatus === 'To Read'));
+  assert.deepEqual(JSON.parse(await readFile(pathToWorkspace, 'utf8')).inbox, []);
+  const imported = await api('POST', '/import', 200, legacy);
+  assert.deepEqual(imported.subjects, sample.subjects);
+  assert.deepEqual(imported.inbox, []);
+  const file = imported.resources.find(item => item.type === 'file');
+  assert.match(await (await fetch(origin + file.fileUrl + '?preview=1')).text(), /Graph traversal practice/);
+});
+
+test('Inbox filing, tag normalization and reading status round-trip with uploaded bytes', async () => {
+  const reset = await api('POST', '/workspace/reset', 200, { confirm: true });
+  assert.deepEqual(reset.inbox, []);
+  const subject = await api('POST', '/subjects', 201, { name: 'Research', notes: 'Existing notes' });
+  const subjectId = subject.id;
+  const note = await api('POST', '/inbox', 201, { content: '  Find sources.  ' });
+  await api('POST', '/inbox/' + note.id + '/move', 404, { type: 'note', subjectId: 'missing' });
+  const appended = await api('POST', '/inbox/' + note.id + '/move', 200, { type: 'note', subjectId });
+  assert.equal(appended.record.notes, 'Existing notes\n\nFind sources.');
+  const web = await api('POST', '/inbox', 201, { content: 'www.example.com/reading' });
+  assert.equal(web.type, 'link');
+  const saved = await api('POST', '/inbox/' + web.id + '/move', 200, { subjectId, type: 'link', title: 'Reading' });
+  const reading = await api('PATCH', '/resources/' + saved.record.id, 200, { tags: [' # EXAM ', '#exam', ' Reference '], readingStatus: 'Reviewed' });
+  assert.deepEqual(reading.tags, ['exam', 'reference']);
+  assert.equal(reading.readingStatus, 'Reviewed');
+  await api('PATCH', '/resources/' + reading.id, 400, { readingStatus: 'Finished' });
+  async function captureFile(name) {
+    const upload = new FormData();
+    upload.set('file', new Blob(['# Evidence\n\nText content']), name);
+    return api('POST', '/inbox', 201, upload);
+  }
+  const file = await captureFile('evidence.md');
+  const stored = await readdir(path.join(directory, 'uploads'));
+  assert.equal(file.fileMeta.storageName, undefined);
+  const move = await api('POST', '/inbox/' + file.id + '/move', 200,
+    { subjectId, type: 'task', title: 'Review evidence', deadline: '2026-12-20', priority: 'High' });
+  await api('POST', '/inbox/' + file.id + '/move', 404, { subjectId, type: 'file', title: 'Duplicate' });
+  const task = await api('PATCH', '/tasks/' + move.record.id, 200, { tags: ['#Exam'] });
+  assert.deepEqual(task.tags, ['exam']);
+  assert.equal(task.priority, 'High');
+  await Promise.all([
+    api('PUT', '/tasks/' + task.id + '/tags/%23draft', 200),
+    api('PUT', '/tasks/' + task.id + '/tags/Reference', 200),
+  ]);
+  const tagged = await api('GET', '/tasks/' + task.id, 200);
+  assert.deepEqual(tagged.tags.toSorted(), ['draft', 'exam', 'reference']);
+  const remaining = await api('DELETE', '/tasks/' + task.id + '/tags/Reference', 200);
+  assert.deepEqual(remaining.tags.toSorted(), ['draft', 'exam']);
+  assert.deepEqual(await readdir(path.join(directory, 'uploads')), stored);
+  const [resource] = await api('GET', '/resources?taskId=' + task.id, 200);
+  const preview = await fetch(origin + resource.fileUrl + '?preview=1');
+  assert.match(preview.headers.get('content-type'), /text\/plain/);
+  assert.match(await preview.text(), /Evidence/);
+  const inboxFile = await captureFile('inbox.md');
+  const backup = await api('GET', '/export', 200);
+  await api('POST', '/workspace/reset', 200, { confirm: true });
+  assert.deepEqual(await readdir(path.join(directory, 'uploads')), []);
+  const restored = await api('POST', '/import', 200, backup);
+  assert.equal(restored.resources.find(item => item.id === reading.id).readingStatus, 'Reviewed');
+  assert.equal(restored.inbox[0].fileMeta.originalName, 'inbox.md');
+  assert.match(await (await fetch(origin + inboxFile.fileUrl)).text(), /Evidence/);
+  await api('DELETE', '/inbox/' + inboxFile.id, 204);
+  assert.equal((await readdir(path.join(directory, 'uploads'))).length, 1);
+});
