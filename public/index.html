@@ -5,6 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#f8f7f3">
     <title>Study Desk</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Serif:wght@400;600;700&subset=vietnamese&display=swap">
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/study.css">
     <link rel="stylesheet" href="/knowledge.css">
@@ -45,6 +48,11 @@
             <button type="button" id="appearance-toggle" class="nav-link" data-action="appearance-toggle" title="Appearance &amp; Typography" aria-label="Appearance &amp; Typography" aria-haspopup="true" aria-expanded="false" aria-controls="appearance-popover"></button>
             <section id="appearance-popover" class="appearance-popover" aria-label="Appearance settings" hidden></section>
           </div>
+          <button type="button" id="language-toggle" class="nav-link lang-toggle-btn" data-action="toggle-language" title="Switch language (EN / VI)" aria-label="Switch language (EN / VI)">
+            <i data-lucide="globe" aria-hidden="true"></i>
+            <span class="lang-toggle-label">EN / VI</span>
+            <span class="lang-pill-group" aria-hidden="true"><span class="lang-pill is-active" data-lang-pill="en">EN</span><span class="lang-pill-sep">|</span><span class="lang-pill" data-lang-pill="vi">VI</span></span>
+          </button>
           <p class="local-status"><span class="status-dot"></span><span>Stored on this device</span></p>
         </div>
       </aside>

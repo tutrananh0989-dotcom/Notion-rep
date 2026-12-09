@@ -1,9 +1,9 @@
 import { request } from './api.js';
 import { openEditor } from './forms.js';
+import { getLocale, t, trashTypeLabel } from './i18n.js';
 import { action, empty, hideToast, html, icon, option } from './ui.js';
 import { pageHeading } from './views.js';
 
-const typeLabels = { subject: 'Subject', task: 'Task', link: 'Link', file: 'File', inbox: 'Inbox' };
 const typeIcons = { subject: 'book-open', task: 'list-todo', link: 'link-2', file: 'file-text', inbox: 'inbox' };
 const dayMs = 24 * 60 * 60 * 1000;
 
@@ -15,33 +15,33 @@ function daysRemaining(entry) {
 function formatDeleted(value) {
   const date = new Date(value);
   if (Number.isNaN(+date)) return '';
-  return new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  return new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
 
 function trashRow(entry) {
   const left = daysRemaining(entry);
   const parent = entry.itemType === 'subject' || entry.itemType === 'inbox' ? '' :
-    entry.parentName ? 'From ' + entry.parentName + (entry.parentTrashId ? ' (also in Trash)' : '') : '';
-  const meta = [parent, entry.detail, 'Deleted ' + formatDeleted(entry.deletedAt)].filter(Boolean).join(' · ');
+    entry.parentName ? (entry.parentTrashId ? t('trash.alsoInTrash', { name: entry.parentName }) : t('trash.fromParent', { name: entry.parentName })) : '';
+  const meta = [parent, entry.detail, t('trash.deletedOn', { date: formatDeleted(entry.deletedAt) })].filter(Boolean).join(' · ');
+  const leftLabel = left === 1 ? t('trash.dayLeftOne') : t('trash.dayLeftMany', { count: left });
   return '<li class="trash-row" data-trash-id="' + html(entry.id) + '">' +
     '<span class="material-icon tone-' + (entry.itemType === 'subject' ? 'lavender' : 'sage') + '">' + icon(typeIcons[entry.itemType]) + '</span>' +
     '<div class="trash-copy"><p><span class="trash-badge trash-type-' + html(entry.itemType) + '">' +
-    html(typeLabels[entry.itemType] ?? entry.itemType) + '</span><strong>' + html(entry.name) + '</strong></p>' +
+    html(trashTypeLabel(entry.itemType)) + '</span><strong>' + html(entry.name) + '</strong></p>' +
     '<small>' + html(meta) + '</small></div>' +
-    '<span class="trash-remaining' + (left <= 3 ? ' trash-remaining-soon' : '') + '">' +
-    left + (left === 1 ? ' day' : ' days') + ' left</span>' +
-    '<div class="trash-actions">' + action('Restore', 'trash-restore', { id: entry.id, glyph: 'rotate-ccw' }) +
-    action('Delete Permanently', 'trash-delete', { id: entry.id, glyph: 'trash-2', style: 'danger-text' }) + '</div></li>';
+    '<span class="trash-remaining' + (left <= 3 ? ' trash-remaining-soon' : '') + '">' + html(leftLabel) + '</span>' +
+    '<div class="trash-actions">' + action(t('common.restore'), 'trash-restore', { id: entry.id, glyph: 'rotate-ccw' }) +
+    action(t('trash.deletePermanently'), 'trash-delete', { id: entry.id, glyph: 'trash-2', style: 'danger-text' }) + '</div></li>';
 }
 
 export function trashPage(data) {
   const entries = data.trash ?? [];
-  const heading = pageHeading('Trash', 'Deleted items stay here for 30 days, then are removed permanently.', {
+  const heading = pageHeading(t('trash.title'), t('trash.subtitle'), {
     art: '<span class="page-icon tone-gray">' + icon('trash-2') + '</span>',
-    controls: entries.length ? action('Empty Trash', 'trash-empty', { glyph: 'trash-2', style: 'danger-text' }) : '',
+    controls: entries.length ? action(t('trash.emptyBtn'), 'trash-empty', { glyph: 'trash-2', style: 'danger-text' }) : '',
   });
   if (!entries.length) {
-    return heading + empty('trash-2', 'Trash is empty', 'Deleted subjects, tasks, materials, and Inbox entries wait here for 30 days so you can restore them.');
+    return heading + empty('trash-2', t('trash.emptyTitle'), t('trash.emptyDesc'));
   }
   return heading + '<ul class="trash-list study-panel">' + entries.map(trashRow).join('') + '</ul>';
 }
@@ -57,9 +57,9 @@ export function createTrashController({ getData, mutate, notify }) {
 
   async function restore(id) {
     const entry = find(id);
-    const label = entry ? '“' + entry.name + '”' : 'Item';
+    const label = entry ? '“' + entry.name + '”' : t('common.item');
     try {
-      await mutate(() => restoreRequest(id), 'Restored ' + label + '.');
+      await mutate(() => restoreRequest(id), t('trash.restored', { label }));
     } catch (error) {
       if (error.code === 'parent-missing' && entry) return chooseSubject(entry);
       throw error;
@@ -70,24 +70,23 @@ export function createTrashController({ getData, mutate, notify }) {
   function chooseSubject(entry) {
     const data = getData();
     if (!data.subjects.length && !entry.parentTrashId) {
-      return notify('There are no active subjects. Create a subject first, then restore this item.', true);
+      return notify(t('trash.noActiveSubjects'), true);
     }
     const parentOption = entry.parentTrashId
-      ? '<option value="__parent__">Restore ' + html(entry.parentName ?? 'the original subject') + ' (deleted) too</option>'
+      ? '<option value="__parent__">' + html(t('trash.restoreParentToo', { name: entry.parentName ?? t('trash.originalSubjectFallback') })) + '</option>'
       : '';
     openEditor({
-      title: 'Choose a subject', submit: 'Restore here',
-      content: '<p class="dialog-note full-field">The subject that held <strong>' + html(entry.name) +
-        '</strong> is no longer active. Choose where to put it.</p>' +
-        '<label class="field full-field"><span>Subject</span><select name="subjectId" required autofocus>' +
+      title: t('trash.chooseSubjectTitle'), submit: t('trash.restoreHere'),
+      content: '<p class="dialog-note full-field">' + t('trash.parentMissingPrompt', { name: '<strong>' + html(entry.name) + '</strong>' }) + '</p>' +
+        '<label class="field full-field"><span>' + html(t('form.subject')) + '</span><select name="subjectId" required autofocus>' +
         parentOption + data.subjects.map(subject => option(subject.id, subject.name)).join('') + '</select></label>',
       onSubmit: form => {
         const choice = form.get('subjectId');
-        if (choice !== '__parent__') return mutate(() => restoreRequest(entry.id, choice), 'Restored “' + entry.name + '”.');
+        if (choice !== '__parent__') return mutate(() => restoreRequest(entry.id, choice), t('trash.restored', { label: '“' + entry.name + '”' }));
         return mutate(async () => {
           await restoreRequest(entry.parentTrashId);
           return restoreRequest(entry.id);
-        }, 'Restored “' + entry.name + '” with its subject.');
+        }, t('trash.restoredWithSubject', { name: entry.name }));
       },
     });
   }
@@ -96,11 +95,11 @@ export function createTrashController({ getData, mutate, notify }) {
     const entry = find(id);
     if (!entry) return;
     openEditor({
-      title: 'Delete permanently?', danger: true, submit: 'Delete permanently',
-      content: '<p class="dialog-note full-field">Permanently delete <strong>' + html(entry.name) + '</strong>?' +
+      title: t('trash.deleteConfirmTitle'), danger: true, submit: t('trash.deleteConfirmSubmit'),
+      content: '<p class="dialog-note full-field">' + t('trash.deleteConfirmBody', { name: '<strong>' + html(entry.name) + '</strong>' }) +
         (entry.itemType === 'file' || entry.itemType === 'subject' || entry.itemType === 'task' || entry.itemType === 'inbox'
-          ? ' Any uploaded files will be removed from this device.' : '') + ' This cannot be undone.</p>',
-      onSubmit: () => mutate(() => request('/trash/' + encodeURIComponent(id), { method: 'DELETE' }), 'Deleted permanently.'),
+          ? html(t('trash.deleteConfirmFiles')) : '') + html(t('trash.cannotUndo')) + '</p>',
+      onSubmit: () => mutate(() => request('/trash/' + encodeURIComponent(id), { method: 'DELETE' }), t('trash.deletedPermanently')),
     });
   }
 
@@ -108,10 +107,9 @@ export function createTrashController({ getData, mutate, notify }) {
     const count = getData().trash?.length ?? 0;
     if (!count) return;
     openEditor({
-      title: 'Empty Trash?', danger: true, submit: 'Empty Trash',
-      content: '<p class="dialog-note full-field">Permanently delete ' + count + (count === 1 ? ' item' : ' items') +
-        ' and any uploaded files they contain? This cannot be undone.</p>',
-      onSubmit: () => mutate(() => request('/trash', { method: 'DELETE' }), 'Trash emptied.'),
+      title: t('trash.emptyConfirmTitle'), danger: true, submit: t('trash.emptyBtn'),
+      content: '<p class="dialog-note full-field">' + html(count === 1 ? t('trash.emptyConfirmBodyOne') : t('trash.emptyConfirmBodyMany', { count })) + '</p>',
+      onSubmit: () => mutate(() => request('/trash', { method: 'DELETE' }), t('trash.emptied')),
     });
   }
 

@@ -1,4 +1,5 @@
 import { request } from './api.js';
+import { t } from './i18n.js';
 import {
   clampTimeBlock, formatBlockRange, formatHourLabel, layoutTimeBlocks,
   nextAvailableSlot, scheduleEndHour, scheduleLastSlotHour, scheduleStartHour,
@@ -38,7 +39,7 @@ function unscheduledTaskCard(task, subjects, isPinned) {
   const defaultMinutes = task.estimatedMinutes && task.estimatedMinutes > 0 ? task.estimatedMinutes : 60;
   return '<article class="schedule-task-card tone-' + color + '" draggable="true" data-schedule-drag-task="' +
     html(task.id) + '" data-default-minutes="' + defaultMinutes + '">' +
-    '<span class="schedule-task-grip" title="Drag onto hourly schedule" aria-hidden="true">' + icon('grip-vertical') + '</span>' +
+    '<span class="schedule-task-grip" title="' + html(t('schedule.dragHint')) + '" aria-hidden="true">' + icon('grip-vertical') + '</span>' +
     '<div class="schedule-task-copy">' +
       '<div class="schedule-task-title-row">' +
         '<strong>' + html(task.title) + '</strong>' +
@@ -48,13 +49,12 @@ function unscheduledTaskCard(task, subjects, isPinned) {
         (subject ? '<span class="badge roadmap-subject tone-' + color + '">' + subjectMark(subject, 'tiny-mark') +
           '<span>' + html(subject.name) + '</span></span>' : '') +
         priorityBadge(task.priority) +
-        '<span class="schedule-task-duration">' + icon('clock') + html(durationLabel(defaultMinutes)) +
-          (task.estimatedMinutes ? '' : ' <small>(default)</small>') + '</span>' +
+        '<span class="schedule-task-duration">' + icon('clock') + html(durationLabel(defaultMinutes)) + '</span>' +
         (task.deadline ? '<span>' + icon('calendar-days') + html(dueLabel(task.deadline)) + '</span>' : '') +
       '</div>' +
     '</div>' +
     '<button type="button" class="icon-button schedule-quick-slot-btn" data-action="schedule-quick-add" data-id="' +
-      html(task.id) + '" title="Schedule in next available slot" aria-label="Schedule ' + html(task.title) + '">' +
+      html(task.id) + '" title="' + html(t('schedule.addToTimeline')) + '" aria-label="' + html(t('schedule.addToTimeline')) + '">' +
       icon('plus') + '</button>' +
   '</article>';
 }
@@ -71,11 +71,7 @@ function renderTimeBlock(entry, subjects, tasksById) {
   const canExtend = block.startHour * 60 + block.durationMinutes + 30 <= scheduleEndHour * 60;
   const leftCalc = 'calc(' + ((col / totalCols) * 100).toFixed(3) + '% + 4px)';
   const widthCalc = 'calc(' + ((1 / totalCols) * 100).toFixed(3) + '% - 8px)';
-  const focusHint = linkedTask
-    ? 'Click to launch Focus Studio for ' + linkedTask.title
-    : subject
-      ? 'Click to launch Focus Studio for ' + subject.name
-      : 'Click to open Focus Studio';
+  const focusHint = t('schedule.clickHint');
 
   return '<article class="schedule-block tone-' + color + (isCompact ? ' is-compact' : '') + (isDone ? ' is-done' : '') +
     '" draggable="true" data-timeblock-id="' + html(block.id) +
@@ -88,22 +84,22 @@ function renderTimeBlock(entry, subjects, tasksById) {
       '<div class="schedule-block-top">' +
         '<span class="schedule-block-time">' + html(formatBlockRange(block.startHour, block.durationMinutes)) +
           ' · ' + html(durationLabel(block.durationMinutes)) + '</span>' +
-        '<span class="schedule-focus-pill">' + icon('play') + '<span>Focus</span></span>' +
+        '<span class="schedule-focus-pill">' + icon('play') + '<span>' + html(t('focus.phaseFocus')) + '</span></span>' +
       '</div>' +
       '<div class="schedule-block-title-row">' +
         '<strong class="schedule-block-title' + (isDone ? ' completed-title' : '') + '">' + html(block.title) + '</strong>' +
         (subject ? '<span class="schedule-block-subject">' + html(subject.name) + '</span>' : '') +
       '</div>' +
     '</div>' +
-    '<div class="schedule-block-controls" aria-label="Time block controls">' +
+    '<div class="schedule-block-controls" aria-label="' + html(t('schedule.removeBlock')) + '">' +
       '<button type="button" class="schedule-step-btn" data-action="timeblock-adjust" data-id="' + html(block.id) + ':-30"' +
-        (canShrink ? '' : ' disabled') + ' title="Shorten by 30 minutes" aria-label="Shorten by 30 minutes">-30m</button>' +
+        (canShrink ? '' : ' disabled') + ' title="-30m" aria-label="-30m">-30m</button>' +
       '<button type="button" class="schedule-step-btn" data-action="timeblock-adjust" data-id="' + html(block.id) + ':30"' +
-        (canExtend ? '' : ' disabled') + ' title="Extend by 30 minutes" aria-label="Extend by 30 minutes">+30m</button>' +
+        (canExtend ? '' : ' disabled') + ' title="+30m" aria-label="+30m">+30m</button>' +
       '<button type="button" class="schedule-delete-btn" data-action="timeblock-delete" data-id="' + html(block.id) +
-        '" title="Remove block from schedule (keeps task)" aria-label="Remove time block">' + icon('x') + '</button>' +
+        '" title="' + html(t('schedule.removeBlock')) + '" aria-label="' + html(t('schedule.removeBlock')) + '">' + icon('x') + '</button>' +
     '</div>' +
-    '<div class="schedule-resize-handle" data-resize-block="' + html(block.id) + '" title="Drag bottom edge to resize duration" aria-hidden="true"><span></span></div>' +
+    '<div class="schedule-resize-handle" data-resize-block="' + html(block.id) + '" title="' + html(t('schedule.resizeHint')) + '" aria-hidden="true"><span></span></div>' +
   '</article>';
 }
 
@@ -122,53 +118,53 @@ export function scheduleView(data, uiState = {}) {
   const defaultStart = nextAvailableSlot(blocks, 60, isToday ? nowPos.hour : 9);
 
   // Date navigation bar
+  const blockCountText = blocks.length === 1 ? t('schedule.blockOne') : t('schedule.blockMany', { count: blocks.length });
   const dateHeader = '<div class="schedule-toolbar study-panel">' +
     '<div class="schedule-date-nav">' +
-      iconAction('Previous day', 'schedule-prev-day', 'chevron-left', addDays(activeDate, -1)) +
+      iconAction(t('schedule.prevDay'), 'schedule-prev-day', 'chevron-left', addDays(activeDate, -1)) +
       '<div class="schedule-date-label">' +
-        '<strong>' + (isToday ? 'Today · ' : '') + html(formatDay(activeDate)) + '</strong>' +
-        '<span class="study-muted">' + blocks.length + (blocks.length === 1 ? ' block' : ' blocks') + ' · ' +
-          (totalScheduledMinutes ? html(durationLabel(totalScheduledMinutes)) + ' scheduled' : 'Drag tasks onto the timeline') + '</span>' +
+        '<strong>' + (isToday ? html(t('common.today')) + ' · ' : '') + html(formatDay(activeDate)) + '</strong>' +
+        '<span class="study-muted">' + html(blockCountText) + ' · ' +
+          html(totalScheduledMinutes ? t('schedule.scheduledSummary', { duration: durationLabel(totalScheduledMinutes) }) : t('schedule.dragHint')) + '</span>' +
       '</div>' +
-      iconAction('Next day', 'schedule-next-day', 'chevron-right', addDays(activeDate, 1)) +
-      (!isToday ? action('Jump to Today', 'schedule-today', { style: 'compact-btn' }) : '') +
+      iconAction(t('schedule.nextDay'), 'schedule-next-day', 'chevron-right', addDays(activeDate, 1)) +
+      (!isToday ? action(t('schedule.jumpToday'), 'schedule-today', { style: 'compact-btn' }) : '') +
     '</div>' +
     '<div class="schedule-toolbar-hint">' +
-      '<span>' + icon('timer') + 'Click any block to launch Focus Studio</span>' +
+      '<span>' + icon('timer') + html(t('schedule.clickHint')) + '</span>' +
     '</div>' +
   '</div>';
 
   // Left Column: Quick Custom Block Creator + Unscheduled Tasks
   const customBlockCreator = '<form id="schedule-custom-form" class="schedule-custom-form study-panel" data-schedule-date="' + html(activeDate) + '">' +
     '<div class="schedule-panel-head">' +
-      '<h2>' + icon('plus') + '<span>Quick Custom Block</span></h2>' +
-      '<span class="study-muted">Lectures, breaks, or deep work</span>' +
+      '<h2>' + icon('plus') + '<span>' + html(t('schedule.quickCustomBlock')) + '</span></h2>' +
+      '<span class="study-muted">' + html(t('schedule.quickCustomSubtitle')) + '</span>' +
     '</div>' +
     '<div class="schedule-custom-fields">' +
-      '<input name="title" maxlength="160" required placeholder="Block title (e.g. Linear Algebra lecture)…" aria-label="Custom block title">' +
+      '<input name="title" maxlength="160" required placeholder="' + html(t('schedule.blockTitlePlaceholder')) + '" aria-label="' + html(t('schedule.blockTitleAria')) + '">' +
       '<div class="schedule-custom-row">' +
-        '<select name="subjectId" aria-label="Optional subject">' +
-          option('', 'No subject', '') +
+        '<select name="subjectId" aria-label="' + html(t('schedule.optionalSubjectAria')) + '">' +
+          option('', t('schedule.noSubject'), '') +
           data.subjects.map(sub => option(sub.id, sub.name, '')).join('') +
         '</select>' +
-        '<select name="startHour" aria-label="Start time">' + slotOptionsMarkup(defaultStart) + '</select>' +
-        '<select name="durationMinutes" aria-label="Duration">' +
-          [['30', '30m'], ['45', '45m'], ['60', '1h'], ['90', '1h 30m'], ['120', '2h'], ['180', '3h']]
-            .map(([val, label]) => option(val, label, '60')).join('') +
+        '<select name="startHour" aria-label="' + html(t('schedule.startTimeAria')) + '">' + slotOptionsMarkup(defaultStart) + '</select>' +
+        '<select name="durationMinutes" aria-label="' + html(t('schedule.durationAria')) + '">' +
+          [30, 45, 60, 90, 120, 180].map(val => option(String(val), durationLabel(val), '60')).join('') +
         '</select>' +
       '</div>' +
-      '<button type="submit" class="button primary compact-btn schedule-add-btn">' + icon('plus') + '<span>Add to Schedule</span></button>' +
+      '<button type="submit" class="button primary compact-btn schedule-add-btn">' + icon('plus') + '<span>' + html(t('schedule.addBlock')) + '</span></button>' +
     '</div>' +
   '</form>';
 
   const todayTasksMarkup = todayUnscheduled.length
     ? '<div class="schedule-task-list">' + todayUnscheduled.map(task => unscheduledTaskCard(task, subjects, pinnedSet.has(task.id))).join('') + '</div>'
     : '<div class="today-empty-row">' + icon('circle-check') +
-        '<span>' + (blocks.some(b => b.taskId) ? 'All actionable tasks for this day are time-blocked!' : 'No urgent tasks unscheduled for this day.') + '</span></div>';
+        '<span>' + html(t('schedule.allScheduledDesc')) + '</span></div>';
 
   const otherTasksMarkup = otherUnscheduled.length
     ? '<details class="schedule-other-details"' + (!todayUnscheduled.length ? ' open' : '') + '>' +
-        '<summary>Other active tasks <span class="today-group-count">' + otherUnscheduled.length + '</span></summary>' +
+        '<summary>' + html(t('schedule.otherActiveTasks')) + ' <span class="today-group-count">' + otherUnscheduled.length + '</span></summary>' +
         '<div class="schedule-task-list">' + otherUnscheduled.map(task => unscheduledTaskCard(task, subjects, pinnedSet.has(task.id))).join('') + '</div>' +
       '</details>'
     : '';
@@ -177,9 +173,9 @@ export function scheduleView(data, uiState = {}) {
     customBlockCreator +
     '<section class="schedule-unscheduled study-panel" aria-labelledby="unscheduled-heading">' +
       '<div class="schedule-panel-head">' +
-        '<h2 id="unscheduled-heading">' + icon('list-todo') + '<span>Unscheduled Tasks</span> ' +
+        '<h2 id="unscheduled-heading">' + icon('list-todo') + '<span>' + html(t('schedule.unscheduledTasks')) + '</span> ' +
           '<span class="today-group-count">' + todayUnscheduled.length + '</span></h2>' +
-        '<span class="study-muted">Drag onto a 30-min slot or click +</span>' +
+        '<span class="study-muted">' + html(t('schedule.dragToSchedule')) + '</span>' +
       '</div>' +
       todayTasksMarkup +
       otherTasksMarkup +
@@ -211,7 +207,7 @@ export function scheduleView(data, uiState = {}) {
   const positionedBlocks = layoutTimeBlocks(blocks, scheduleStartHour, scheduleEndHour);
   const blocksMarkup = positionedBlocks.map(entry => renderTimeBlock(entry, subjects, tasksById)).join('');
 
-  const rightColumn = '<section class="schedule-right-col study-panel" aria-label="Hourly schedule from 06:00 to 23:00">' +
+  const rightColumn = '<section class="schedule-right-col study-panel" aria-label="' + html(t('schedule.timelineAria')) + '">' +
     '<div class="schedule-grid-scroll">' +
       '<div class="schedule-grid" style="--slot-height:' + SLOT_HEIGHT + 'px;--grid-height:' + (TOTAL_HOURS * SLOT_HEIGHT * 2) + 'px">' +
         '<div class="schedule-hours-rail" aria-hidden="true">' + hourLabels.join('') + '</div>' +
@@ -482,7 +478,7 @@ export function createScheduleController({ main, getData, uiState, mutate, notif
           startHour,
           durationMinutes,
         },
-      }), 'Scheduled "' + task.title + '" at ' + formatHourLabel(startHour) + '.');
+      }), t('schedule.taskScheduled', { title: task.title, time: formatHourLabel(startHour) }));
     },
     'timeblock-adjust': composite => {
       const [blockId, deltaStr] = composite.split(':');
@@ -497,13 +493,13 @@ export function createScheduleController({ main, getData, uiState, mutate, notif
       return mutate(() => request('/daily-plans/' + date + '/time-blocks/' + blockId, {
         method: 'PATCH',
         body: { durationMinutes: nextDuration },
-      }), 'Block duration updated to ' + durationLabel(nextDuration) + '.');
+      }), t('schedule.blockResized'));
     },
     'timeblock-delete': blockId => {
       const date = activeDate();
       return mutate(() => request('/daily-plans/' + date + '/time-blocks/' + blockId, {
         method: 'DELETE',
-      }), 'Time block removed from schedule.');
+      }), t('schedule.blockRemoved'));
     },
     'timeblock-focus': blockId => {
       const date = activeDate();
@@ -534,7 +530,7 @@ export function createScheduleController({ main, getData, uiState, mutate, notif
       await mutate(() => request('/daily-plans/' + date + '/time-blocks', {
         method: 'POST',
         body: { title, subjectId, startHour, durationMinutes },
-      }), 'Added "' + title + '" at ' + formatHourLabel(startHour) + '.');
+      }), t('schedule.blockAdded'));
     } catch (error) {
       notify(error.message, true);
     } finally {

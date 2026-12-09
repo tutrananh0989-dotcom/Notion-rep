@@ -1,4 +1,5 @@
 import { request } from './api.js';
+import { getLocale, t } from './i18n.js';
 import {
   coverGradientCss, coverGradients, fontFamilies, fontFamilyMeta,
   isPresetCover, isUploadedCover, presetForLegacyTheme, themeModeForPreset,
@@ -55,7 +56,7 @@ export function subjectCoverBanner(subject) {
   return '<div class="subject-cover-banner">' + visual +
     '<div class="subject-cover-actions">' +
       '<button type="button" class="button compact-btn subject-cover-btn" data-action="edit-cover" data-id="' + html(subject.id) + '">' +
-        icon('image') + '<span>Change Cover</span></button>' +
+        icon('image') + '<span>' + html(t('subject.changeCover')) + '</span></button>' +
     '</div>' +
   '</div>';
 }
@@ -70,24 +71,27 @@ export function dashboardCardCover(subject) {
 }
 
 export function subjectXpHeaderBar(xp, tone = 'sage') {
-  const breakdown = xp.focusMinutes + 'm focus (' + xp.focusXP + ' XP) · ' +
-    xp.completedTasks + (xp.completedTasks === 1 ? ' task' : ' tasks') + ' (' + xp.taskXP + ' XP) · ' +
-    xp.completedSubtasks + (xp.completedSubtasks === 1 ? ' subtask' : ' subtasks') + ' (' + xp.subtaskXP + ' XP)';
+  const breakdown = t('subject.xpBreakdown', {
+    minutes: xp.focusMinutes, focusXP: xp.focusXP,
+    tasks: xp.completedTasks, taskXP: xp.taskXP,
+    subtasks: xp.completedSubtasks, subtaskXP: xp.subtaskXP,
+  });
+  const inlineText = xp.completedSubtasks
+    ? t('subject.xpInlineWithSub', { minutes: xp.focusMinutes, tasks: xp.completedTasks, subtasks: xp.completedSubtasks })
+    : t('subject.xpInline', { minutes: xp.focusMinutes, tasks: xp.completedTasks });
   return '<div class="subject-xp-bar tone-' + html(tone) + '" title="' + html(breakdown) + '">' +
-    '<span class="xp-level-badge">' + icon('award') + '<span>Lv. ' + xp.level + '</span></span>' +
+    '<span class="xp-level-badge">' + icon('award') + '<span>' + html(t('subject.levelBadge', { level: xp.level })) + '</span></span>' +
     '<div class="xp-bar-track-wrap">' +
       '<div class="xp-bar-meta">' +
-        '<strong>' + xp.totalXP.toLocaleString() + ' XP</strong>' +
-        '<span>' + xp.xpIntoLevel + ' / ' + xp.xpForNextLevel + ' XP to Lv. ' + (xp.level + 1) + '</span>' +
+        '<strong>' + xp.totalXP.toLocaleString(getLocale()) + ' XP</strong>' +
+        '<span>' + html(t('subject.xpToNext', { current: xp.xpIntoLevel, next: xp.xpForNextLevel, nextLevel: xp.level + 1 })) + '</span>' +
       '</div>' +
       '<div class="xp-progress-track" role="progressbar" aria-valuenow="' + xp.progressPercent +
-        '" aria-valuemin="0" aria-valuemax="100" aria-label="Level ' + xp.level + ' progress (' + xp.progressPercent + '%)">' +
+        '" aria-valuemin="0" aria-valuemax="100" aria-label="' + html(t('subject.xpProgressAria', { level: xp.level, percent: xp.progressPercent })) + '">' +
         '<span style="width:' + xp.progressPercent + '%"></span>' +
       '</div>' +
     '</div>' +
-    '<span class="xp-breakdown-inline">' +
-      html(xp.focusMinutes + 'm · ' + xp.completedTasks + ' tasks' + (xp.completedSubtasks ? ' · ' + xp.completedSubtasks + ' sub' : '')) +
-    '</span>' +
+    '<span class="xp-breakdown-inline">' + html(inlineText) + '</span>' +
   '</div>';
 }
 
@@ -97,11 +101,13 @@ export function appearanceControlsMarkup(settings = {}, { compact = false } = {}
     const info = themePresetMeta[id];
     const selected = preset === id;
     const swatches = info.swatches.map(hex => '<i style="background:' + hex + '"></i>').join('');
+    const label = t('appearance.preset.' + id + '.label');
+    const desc = t('appearance.preset.' + id + '.desc');
     return '<button type="button" class="theme-preset-card' + (selected ? ' is-selected' : '') +
       '" data-action="set-theme-preset" data-id="' + id + '" aria-pressed="' + selected + '">' +
       '<span class="theme-preset-swatches" aria-hidden="true">' + swatches + '</span>' +
-      '<span class="theme-preset-copy"><strong>' + html(info.label) + '</strong>' +
-        (compact ? '' : '<small>' + html(info.description) + '</small>') +
+      '<span class="theme-preset-copy"><strong>' + html(label) + '</strong>' +
+        (compact ? '' : '<small>' + html(desc) + '</small>') +
       '</span>' +
       (selected ? '<span class="theme-preset-check">' + icon('check') + '</span>' : '') +
     '</button>';
@@ -110,20 +116,22 @@ export function appearanceControlsMarkup(settings = {}, { compact = false } = {}
   const fontButtons = fontFamilies.map(id => {
     const info = fontFamilyMeta[id];
     const selected = font === id;
+    const label = t('appearance.font.' + id + '.label');
+    const hint = t('appearance.font.' + id + '.hint');
     return '<button type="button" class="font-choice-btn font-preview-' + id + (selected ? ' is-selected' : '') +
-      '" data-action="set-font-family" data-id="' + id + '" aria-pressed="' + selected + '" title="' + html(info.hint) + '">' +
+      '" data-action="set-font-family" data-id="' + id + '" aria-pressed="' + selected + '" title="' + html(hint) + '">' +
       '<span class="font-choice-sample">' + info.sample + '</span>' +
-      '<span class="font-choice-label">' + html(info.label) + '</span>' +
+      '<span class="font-choice-label">' + html(label) + '</span>' +
     '</button>';
   }).join('');
 
   return '<div class="appearance-section">' +
-      '<div class="appearance-section-label">' + icon('palette') + '<span>Theme Palette</span></div>' +
-      '<div class="theme-preset-grid' + (compact ? ' is-compact' : '') + '" role="group" aria-label="Theme palette">' + paletteCards + '</div>' +
+      '<div class="appearance-section-label">' + icon('palette') + '<span>' + html(t('appearance.themePalette')) + '</span></div>' +
+      '<div class="theme-preset-grid' + (compact ? ' is-compact' : '') + '" role="group" aria-label="' + html(t('appearance.themePalette')) + '">' + paletteCards + '</div>' +
     '</div>' +
     '<div class="appearance-section">' +
-      '<div class="appearance-section-label">' + icon('type') + '<span>Typography</span></div>' +
-      '<div class="font-choice-grid" role="group" aria-label="Workspace typography">' + fontButtons + '</div>' +
+      '<div class="appearance-section-label">' + icon('type') + '<span>' + html(t('appearance.typography')) + '</span></div>' +
+      '<div class="font-choice-grid" role="group" aria-label="' + html(t('appearance.typography')) + '">' + fontButtons + '</div>' +
     '</div>';
 }
 
@@ -136,21 +144,24 @@ export function createAppearanceController({ getData, setSettings, onAppearanceC
     const settings = getData()?.settings ?? {};
     const { preset, font } = applyAppearance(settings);
     const meta = themePresetMeta[preset];
+    const presetLabel = t('appearance.preset.' + preset + '.label');
+    const fontLabel = t('appearance.font.' + font + '.label');
     if (toggleBtn) {
       toggleBtn.setAttribute('aria-expanded', String(open));
-      toggleBtn.setAttribute('title', 'Appearance: ' + meta.label + ' · ' + fontFamilyMeta[font].label);
+      toggleBtn.setAttribute('title', t('appearance.title') + ': ' + presetLabel + ' · ' + fontLabel);
+      toggleBtn.setAttribute('aria-label', t('appearance.titleFull'));
       toggleBtn.innerHTML =
         '<span class="appearance-trigger-swatch" style="background:' + meta.swatches[2] + '" aria-hidden="true"></span>' +
-        '<span>Appearance</span>' +
-        '<span class="appearance-trigger-pill">' + html(meta.label) + '</span>';
+        '<span>' + html(t('appearance.title')) + '</span>' +
+        '<span class="appearance-trigger-pill">' + html(presetLabel) + '</span>';
     }
     if (popover) {
       popover.hidden = !open;
       if (open) {
         popover.innerHTML =
           '<div class="appearance-popover-head">' +
-            '<strong>Appearance</strong>' +
-            '<button type="button" class="icon-button" data-action="appearance-close" aria-label="Close appearance menu">' + icon('x') + '</button>' +
+            '<strong>' + html(t('appearance.title')) + '</strong>' +
+            '<button type="button" class="icon-button" data-action="appearance-close" aria-label="' + html(t('appearance.closeMenu')) + '">' + icon('x') + '</button>' +
           '</div>' +
           appearanceControlsMarkup(settings, { compact: true });
       }
@@ -219,7 +230,7 @@ export function createCoverController({ getData, mutate, notify }) {
       ? (cover.kind === 'gradient'
         ? '<div class="cover-modal-preview" style="background:' + html(cover.css) + '"></div>'
         : '<div class="cover-modal-preview"><img src="' + html(cover.url) + '" alt="Current cover"></div>')
-      : '<div class="cover-modal-preview is-empty"><span>No cover selected</span></div>';
+      : '<div class="cover-modal-preview is-empty"><span>' + html(t('cover.noCover')) + '</span></div>';
 
     const swatches = Object.values(coverGradients).map(grad => {
       const selected = subject.coverImage === grad.id;
@@ -232,31 +243,31 @@ export function createCoverController({ getData, mutate, notify }) {
 
     dialog.innerHTML = '<div class="cover-modal-shell">' +
       '<header class="dialog-header">' +
-        '<div><h2 id="cover-dialog-heading">Subject Cover</h2>' +
+        '<div><h2 id="cover-dialog-heading">' + html(t('cover.title')) + '</h2>' +
         '<p class="study-muted">' + html(subject.name) + '</p></div>' +
-        '<button type="button" class="icon-button" data-cover-close aria-label="Close cover picker">' + icon('x') + '</button>' +
+        '<button type="button" class="icon-button" data-cover-close aria-label="' + html(t('cover.closePicker')) + '">' + icon('x') + '</button>' +
       '</header>' +
       '<div class="cover-modal-body">' +
         preview +
         '<div class="cover-section">' +
-          '<h3>Curated Gradients</h3>' +
+          '<h3>' + html(t('cover.curatedGradients')) + '</h3>' +
           '<div class="cover-gradient-grid">' + swatches + '</div>' +
         '</div>' +
         '<form id="cover-upload-form" class="cover-section cover-upload-box">' +
-          '<h3>Upload Local Image</h3>' +
-          '<p class="study-muted">PNG, JPEG, WebP, or GIF saved locally in your workspace (up to 25 MB).</p>' +
+          '<h3>' + html(t('cover.uploadLocal')) + '</h3>' +
+          '<p class="study-muted">' + html(t('cover.uploadHint')) + '</p>' +
           '<div class="cover-upload-row">' +
             '<input id="cover-file-input" type="file" name="file" accept="image/png,image/jpeg,image/webp,image/gif" required>' +
-            '<button type="submit" class="button primary compact-btn">' + icon('upload') + '<span>Upload Cover</span></button>' +
+            '<button type="submit" class="button primary compact-btn">' + icon('upload') + '<span>' + html(t('cover.uploadBtn')) + '</span></button>' +
           '</div>' +
           '<p id="cover-error" class="form-error" role="alert" hidden></p>' +
         '</form>' +
       '</div>' +
       '<footer class="dialog-footer">' +
         (subject.coverImage
-          ? '<button type="button" class="button danger-text dialog-delete" data-cover-remove>' + icon('trash-2') + '<span>Remove Cover</span></button>'
+          ? '<button type="button" class="button danger-text dialog-delete" data-cover-remove>' + icon('trash-2') + '<span>' + html(t('cover.removeBtn')) + '</span></button>'
           : '') +
-        '<button type="button" class="button" data-cover-close>Done</button>' +
+        '<button type="button" class="button" data-cover-close>' + html(t('common.done')) + '</button>' +
       '</footer>' +
     '</div>';
     refreshIcons();
@@ -283,7 +294,7 @@ export function createCoverController({ getData, mutate, notify }) {
         await mutate(() => request('/subjects/' + activeSubjectId + '/cover', {
           method: 'POST',
           body: { coverImage: gradientId },
-        }), 'Subject cover updated.');
+        }), t('toast.coverUpdated'));
         renderDialog();
       } catch (error) {
         notify(error.message, true);
@@ -297,7 +308,7 @@ export function createCoverController({ getData, mutate, notify }) {
       try {
         await mutate(() => request('/subjects/' + activeSubjectId + '/cover', {
           method: 'DELETE',
-        }), 'Subject cover removed.');
+        }), t('toast.coverRemoved'));
         renderDialog();
       } catch (error) {
         notify(error.message, true);
@@ -319,7 +330,7 @@ export function createCoverController({ getData, mutate, notify }) {
       await mutate(() => request('/subjects/' + activeSubjectId + '/cover', {
         method: 'POST',
         body,
-      }), 'Cover image uploaded.');
+      }), t('toast.coverUploaded'));
       renderDialog();
     } catch (error) {
       notify(error.message, true);

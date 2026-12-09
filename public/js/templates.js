@@ -1,5 +1,6 @@
 import { request } from './api.js';
 import { openEditor } from './forms.js';
+import { colorLabel, priorityLabel, subjectIconLabel, t } from './i18n.js';
 import { durationLabel } from './study.js';
 import {
   colors, dateKey, empty, html, icon, option, priorities, refreshIcons,
@@ -11,21 +12,22 @@ function templateIconMarkup(iconName, color = 'sage') {
 }
 
 export function subjectFromTemplateForm(template) {
-  const palette = Object.entries(colors).map(([color, label]) =>
-    '<label class="color-choice"><input type="radio" name="color" value="' + color + '"' +
-    (color === 'sage' ? ' checked' : '') + ' aria-label="' + label +
-    '"><span class="color-swatch tone-' + color + '" title="' + label + '"></span></label>').join('');
+  const palette = Object.keys(colors).map(color => {
+    const label = colorLabel(color);
+    return '<label class="color-choice"><input type="radio" name="color" value="' + color + '"' +
+      (color === 'sage' ? ' checked' : '') + ' aria-label="' + html(label) +
+      '"><span class="color-swatch tone-' + color + '" title="' + html(label) + '"></span></label>';
+  }).join('');
 
   const taskPreview = template.defaultTasks.length
     ? '<div class="template-preview-box full-field">' +
-        '<div class="template-preview-head"><strong>' + icon('list-checks') + '<span>' + template.defaultTasks.length +
-          (template.defaultTasks.length === 1 ? ' default task' : ' default tasks') + ' will be created</span></strong></div>' +
+        '<div class="template-preview-head"><strong>' + icon('list-checks') + '<span>' + html(t('templates.tasksIncluded', { count: template.defaultTasks.length })) + '</span></strong></div>' +
         '<ul class="template-preview-tasks">' +
           template.defaultTasks.map(task =>
             '<li><span>' + html(task.title) + '</span>' +
-            '<small>' + html(task.priority) +
+            '<small>' + html(priorityLabel(task.priority)) +
               (task.estimatedMinutes ? ' · ' + html(durationLabel(task.estimatedMinutes)) : '') +
-              ' · Start + ' + task.offsetDaysFromStart + (task.offsetDaysFromStart === 1 ? ' day' : ' days') +
+              ' · +' + task.offsetDaysFromStart + 'd' +
             '</small></li>').join('') +
         '</ul>' +
       '</div>'
@@ -34,44 +36,43 @@ export function subjectFromTemplateForm(template) {
   return '<input type="hidden" name="templateId" value="' + html(template.id) + '">' +
     '<div class="template-banner full-field">' +
       templateIconMarkup(template.icon, 'sage') +
-      '<div><strong>Template: ' + html(template.name) + '</strong>' +
-      '<small class="study-muted">Pre-fills structured notes and relative task deadlines</small></div>' +
+      '<div><strong>' + html(template.name) + '</strong>' +
+      '<small class="study-muted">' + html(t('templates.notesIncluded')) + '</small></div>' +
     '</div>' +
-    '<div class="field"><label for="editor-tpl-subject-name">Subject name</label>' +
-      '<input id="editor-tpl-subject-name" name="name" maxlength="100" required autofocus placeholder="e.g. ' +
-      html(template.name === 'University Course' ? 'Differential Equations' : 'Study Desk Plugin') + '"></div>' +
-    '<div class="field"><label for="editor-tpl-start-date">Start date</label>' +
+    '<div class="field"><label for="editor-tpl-subject-name">' + html(t('templates.subjectName')) + '</label>' +
+      '<input id="editor-tpl-subject-name" name="name" maxlength="100" required autofocus placeholder="' + html(t('form.namePlaceholder')) + '"></div>' +
+    '<div class="field"><label for="editor-tpl-start-date">' + html(t('templates.startDate')) + '</label>' +
       '<input id="editor-tpl-start-date" name="startDate" type="date" value="' + html(dateKey()) + '" required></div>' +
-    '<div class="field"><label for="editor-tpl-icon">Icon or emoji</label>' +
+    '<div class="field"><label for="editor-tpl-icon">' + html(t('form.iconOrEmoji')) + '</label>' +
       '<input id="editor-tpl-icon" name="icon" value="' + html(template.icon || 'book-open') + '" list="subject-icons" maxlength="32"></div>' +
-    '<datalist id="subject-icons">' + Object.entries(subjectIcons).map(([code, label]) => option(code, label)).join('') + '</datalist>' +
-    '<fieldset class="color-field"><legend>Color tag</legend><div class="color-options">' + palette + '</div></fieldset>' +
-    '<div class="field full-field"><label for="editor-tpl-desc">Description</label>' +
-      '<input id="editor-tpl-desc" name="description" maxlength="400" placeholder="What is this subject or project about?"></div>' +
+    '<datalist id="subject-icons">' + Object.keys(subjectIcons).map(code => option(code, subjectIconLabel(code))).join('') + '</datalist>' +
+    '<fieldset class="color-field"><legend>' + html(t('form.colorTag')) + '</legend><div class="color-options">' + palette + '</div></fieldset>' +
+    '<div class="field full-field"><label for="editor-tpl-desc">' + html(t('form.description')) + '</label>' +
+      '<input id="editor-tpl-desc" name="description" maxlength="400" placeholder="' + html(t('form.descriptionPlaceholder')) + '"></div>' +
     taskPreview +
-    '<div class="field full-field"><label for="editor-tpl-notes">Initial subject notes (Markdown)</label>' +
+    '<div class="field full-field"><label for="editor-tpl-notes">' + html(t('form.notes')) + ' (Markdown)</label>' +
       '<textarea id="editor-tpl-notes" name="notes" rows="4" maxlength="100000">' + html(template.defaultNotes || '') + '</textarea></div>';
 }
 
 function templateTaskRowMarkup(task = { title: '', priority: 'Medium', estimatedMinutes: 60, offsetDaysFromStart: 7 }) {
   return '<div class="template-task-row" data-template-task-row>' +
     '<input type="text" data-tpl-task-title value="' + html(task.title ?? '') +
-      '" maxlength="160" required placeholder="Task title (e.g. Complete Week 1 exercises)" aria-label="Default task title">' +
-    '<select data-tpl-task-priority aria-label="Priority">' +
-      priorities.map(p => option(p, p, task.priority || 'Medium')).join('') +
+      '" maxlength="160" required placeholder="' + html(t('form.taskTitlePlaceholder')) + '" aria-label="' + html(t('form.taskTitle')) + '">' +
+    '<select data-tpl-task-priority aria-label="' + html(t('form.priority')) + '">' +
+      priorities.map(p => option(p, priorityLabel(p), task.priority || 'Medium')).join('') +
     '</select>' +
-    '<label class="template-inline-num" title="Estimated minutes">' +
+    '<label class="template-inline-num" title="' + html(t('form.estimatedMinutes')) + '">' +
       '<input type="number" data-tpl-task-minutes min="0" max="100000" step="5" value="' +
-        html(task.estimatedMinutes ?? '') + '" placeholder="60" aria-label="Estimated minutes">' +
-      '<span>min</span>' +
+        html(task.estimatedMinutes ?? '') + '" placeholder="60" aria-label="' + html(t('form.estimatedMinutes')) + '">' +
+      '<span>' + html(t('settings.capacityUnit')) + '</span>' +
     '</label>' +
-    '<label class="template-inline-num template-offset-num" title="Relative deadline: Start date + N days">' +
-      '<span>Start +</span>' +
+    '<label class="template-inline-num template-offset-num" title="+N">' +
+      '<span>+</span>' +
       '<input type="number" data-tpl-task-offset min="0" max="3650" step="1" value="' +
-        html(task.offsetDaysFromStart ?? 0) + '" required aria-label="Days after start date">' +
+        html(task.offsetDaysFromStart ?? 0) + '" required aria-label="+N">' +
       '<span>d</span>' +
     '</label>' +
-    '<button type="button" class="icon-button" data-tpl-remove-row title="Remove task row" aria-label="Remove task row">' +
+    '<button type="button" class="icon-button" data-tpl-remove-row title="' + html(t('common.remove')) + '" aria-label="' + html(t('common.remove')) + '">' +
       icon('trash-2') + '</button>' +
   '</div>';
 }
@@ -116,21 +117,21 @@ export function createTemplatesController({ getData, mutate, notify, openBlankSu
           '<button type="button" class="dropdown-item" role="menuitem" data-dropdown-template="' + html(tpl.id) + '">' +
             templateIconMarkup(tpl.icon, 'lavender') +
             '<span class="dropdown-item-copy"><strong>' + html(tpl.name) + '</strong>' +
-            '<small>' + tpl.defaultTasks.length + (tpl.defaultTasks.length === 1 ? ' task' : ' tasks') +
-              (tpl.defaultNotes ? ' · Structured notes' : '') + '</small></span>' +
+            '<small>' + html(t('templates.tasksIncluded', { count: tpl.defaultTasks.length })) +
+              (tpl.defaultNotes ? ' · ' + html(t('templates.notesIncluded')) : '') + '</small></span>' +
           '</button>').join('')
-      : '<p class="dropdown-empty">No saved templates yet.</p>';
+      : '<p class="dropdown-empty">' + html(t('templates.noTemplates')) + '</p>';
 
     menuEl.innerHTML =
       '<button type="button" class="dropdown-item" role="menuitem" data-dropdown-blank>' +
         '<span class="subject-mark small-mark tone-sage" aria-hidden="true">' + icon('plus') + '</span>' +
-        '<span class="dropdown-item-copy"><strong>Blank Subject</strong><small>Start from scratch</small></span>' +
+        '<span class="dropdown-item-copy"><strong>' + html(t('templates.blankSubject')) + '</strong><small>' + html(t('templates.blankSubjectDesc')) + '</small></span>' +
       '</button>' +
-      '<div class="dropdown-divider" role="separator"><span>Create from Template</span></div>' +
+      '<div class="dropdown-divider" role="separator"><span>' + html(t('templates.fromTemplate')) + '</span></div>' +
       '<div class="dropdown-templates-list">' + templateItems + '</div>' +
       '<div class="dropdown-footer">' +
         '<button type="button" class="dropdown-manage-btn" role="menuitem" data-dropdown-manage>' +
-          icon('layout-template') + '<span>Manage Templates…</span>' +
+          icon('layout-template') + '<span>' + html(t('templates.manageTemplates')) + '</span>' +
         '</button>' +
       '</div>';
 
@@ -163,9 +164,9 @@ export function createTemplatesController({ getData, mutate, notify, openBlankSu
     if (!template) return;
     if (dialog?.open) dialog.close();
     openEditor({
-      title: 'Create Subject from Template',
+      title: t('templates.createFromTitle', { name: template.name }),
       content: subjectFromTemplateForm(template),
-      submit: 'Create subject',
+      submit: t('templates.createSubject'),
       onSubmit: form => {
         const payload = Object.fromEntries(form);
         return mutate(() => request('/subjects/from-template', {
@@ -173,8 +174,7 @@ export function createTemplatesController({ getData, mutate, notify, openBlankSu
           body: payload,
         }), undefined, created => {
           location.hash = subjectUrl(created.subject.id);
-          notify('Created "' + created.subject.name + '" with ' + created.tasks.length +
-            (created.tasks.length === 1 ? ' task.' : ' tasks.'));
+          notify(t('templates.createdFromTemplate', { name: created.subject.name }));
         });
       },
     });
@@ -194,32 +194,32 @@ export function createTemplatesController({ getData, mutate, notify, openBlankSu
 
       dialog.innerHTML = '<form id="template-editor-form" class="editor-form templates-modal-form">' +
         '<header class="dialog-header">' +
-          '<h2 id="templates-dialog-heading">' + (isEdit ? 'Edit Template' : 'New Subject Template') + '</h2>' +
-          '<button type="button" class="icon-button" data-tpl-close aria-label="Close templates">' + icon('x') + '</button>' +
+          '<h2 id="templates-dialog-heading">' + html(isEdit ? t('common.edit') : t('templates.dialogTitle')) + '</h2>' +
+          '<button type="button" class="icon-button" data-tpl-close aria-label="' + html(t('common.close')) + '">' + icon('x') + '</button>' +
         '</header>' +
         '<div class="dialog-body templates-editor-body">' +
-          '<div class="field"><label for="tpl-name-input">Template name</label>' +
+          '<div class="field"><label for="tpl-name-input">' + html(t('templates.templateName')) + '</label>' +
             '<input id="tpl-name-input" name="name" value="' + html(editingTemplate.name ?? '') +
-            '" maxlength="100" required autofocus placeholder="e.g. Lab Seminar, Book Club, Client Sprint"></div>' +
-          '<div class="field"><label for="tpl-icon-input">Icon or emoji</label>' +
+            '" maxlength="100" required autofocus placeholder="' + html(t('form.namePlaceholder')) + '"></div>' +
+          '<div class="field"><label for="tpl-icon-input">' + html(t('form.iconOrEmoji')) + '</label>' +
             '<input id="tpl-icon-input" name="icon" value="' + html(editingTemplate.icon ?? 'book-open') +
             '" list="tpl-subject-icons" maxlength="32"></div>' +
-          '<datalist id="tpl-subject-icons">' + Object.entries(subjectIcons).map(([code, label]) => option(code, label)).join('') + '</datalist>' +
-          '<div class="field full-field"><label for="tpl-notes-input">Pre-filled Subject Notes (Markdown)</label>' +
-            '<textarea id="tpl-notes-input" name="defaultNotes" rows="5" maxlength="100000" placeholder="# Overview\n\nStructure notes, headings, or Q:/A: recall prompts…">' +
+          '<datalist id="tpl-subject-icons">' + Object.keys(subjectIcons).map(code => option(code, subjectIconLabel(code))).join('') + '</datalist>' +
+          '<div class="field full-field"><label for="tpl-notes-input">' + html(t('form.notes')) + ' (Markdown)</label>' +
+            '<textarea id="tpl-notes-input" name="defaultNotes" rows="5" maxlength="100000" placeholder="' + html(t('form.notesPlaceholder')) + '">' +
             html(editingTemplate.defaultNotes ?? '') + '</textarea></div>' +
           '<div class="field full-field">' +
             '<div class="template-tasks-header">' +
-              '<label>Default Tasks &amp; Relative Deadlines</label>' +
-              '<button type="button" class="button compact-btn" data-tpl-add-row>' + icon('plus') + '<span>Add task</span></button>' +
+              '<label>' + html(t('subject.tabTasks')) + '</label>' +
+              '<button type="button" class="button compact-btn" data-tpl-add-row>' + icon('plus') + '<span>' + html(t('common.addTask')) + '</span></button>' +
             '</div>' +
             '<div id="template-task-rows" class="template-task-rows">' + taskRows + '</div>' +
           '</div>' +
           '<p id="template-form-error" class="form-error full-field" role="alert" hidden></p>' +
         '</div>' +
         '<footer class="dialog-footer">' +
-          '<button type="button" class="button" data-tpl-back>Back to Templates</button>' +
-          '<button type="submit" class="button primary">' + (isEdit ? 'Save Template' : 'Create Template') + '</button>' +
+          '<button type="button" class="button" data-tpl-back>' + html(t('common.cancel')) + '</button>' +
+          '<button type="submit" class="button primary">' + html(t('templates.saveTemplate')) + '</button>' +
         '</footer>' +
       '</form>';
       refreshIcons();
@@ -230,51 +230,51 @@ export function createTemplatesController({ getData, mutate, notify, openBlankSu
       ? '<form id="save-from-subject-form" class="templates-from-subject-bar">' +
           '<div class="templates-from-subject-copy">' +
             icon('copy') +
-            '<span>Save an existing subject’s notes &amp; task structure as a template:</span>' +
+            '<span>' + html(t('subject.saveTemplateTitle')) + '</span>' +
           '</div>' +
           '<div class="templates-from-subject-controls">' +
-            '<select name="subjectId" aria-label="Choose existing subject">' +
+            '<select name="subjectId" aria-label="' + html(t('form.chooseSubject')) + '">' +
               subjects.map(sub => option(sub.id, sub.name)).join('') +
             '</select>' +
-            '<button type="submit" class="button compact-btn">' + icon('plus') + '<span>Save as Template</span></button>' +
+            '<button type="submit" class="button compact-btn">' + icon('plus') + '<span>' + html(t('subject.saveTemplate')) + '</span></button>' +
           '</div>' +
         '</form>'
       : '';
 
     const cards = templates.length
       ? '<div class="templates-list">' + templates.map(tpl => {
-          const previewTasks = tpl.defaultTasks.slice(0, 4).map(t =>
-            '<span class="template-task-chip">' + html(t.title) + ' <small>+' + t.offsetDaysFromStart + 'd</small></span>').join('');
-          const extra = tpl.defaultTasks.length > 4 ? '<span class="template-task-chip">+' + (tpl.defaultTasks.length - 4) + ' more</span>' : '';
+          const previewTasks = tpl.defaultTasks.slice(0, 4).map(item =>
+            '<span class="template-task-chip">' + html(item.title) + ' <small>+' + item.offsetDaysFromStart + 'd</small></span>').join('');
+          const extra = tpl.defaultTasks.length > 4 ? '<span class="template-task-chip">+' + (tpl.defaultTasks.length - 4) + '</span>' : '';
           return '<article class="template-card">' +
             '<div class="template-card-head">' +
               '<div class="template-card-title">' +
                 templateIconMarkup(tpl.icon, 'sage') +
                 '<div><h3>' + html(tpl.name) + '</h3>' +
-                '<p class="study-muted">' + tpl.defaultTasks.length + (tpl.defaultTasks.length === 1 ? ' default task' : ' default tasks') +
-                  (tpl.defaultNotes ? ' · Includes Markdown notes template' : ' · Blank notes') + '</p></div>' +
+                '<p class="study-muted">' + html(t('templates.tasksIncluded', { count: tpl.defaultTasks.length })) +
+                  (tpl.defaultNotes ? ' · ' + html(t('templates.notesIncluded')) : '') + '</p></div>' +
               '</div>' +
               '<div class="template-card-actions">' +
                 '<button type="button" class="button primary compact-btn" data-tpl-use="' + html(tpl.id) + '">' +
-                  icon('plus') + '<span>Use Template</span></button>' +
+                  icon('plus') + '<span>' + html(t('templates.useTemplate')) + '</span></button>' +
                 '<button type="button" class="icon-button" data-tpl-edit="' + html(tpl.id) +
-                  '" title="Edit template" aria-label="Edit ' + html(tpl.name) + '">' + icon('pencil') + '</button>' +
+                  '" title="' + html(t('common.edit')) + '" aria-label="' + html(t('common.edit')) + '">' + icon('pencil') + '</button>' +
                 '<button type="button" class="icon-button" data-tpl-delete="' + html(tpl.id) +
-                  '" title="Delete template" aria-label="Delete ' + html(tpl.name) + '">' + icon('trash-2') + '</button>' +
+                  '" title="' + html(t('templates.deleteTemplate')) + '" aria-label="' + html(t('templates.deleteTemplate')) + '">' + icon('trash-2') + '</button>' +
               '</div>' +
             '</div>' +
             (tpl.defaultTasks.length ? '<div class="template-chip-row">' + previewTasks + extra + '</div>' : '') +
           '</article>';
         }).join('') + '</div>'
-      : empty('layout-template', 'No templates saved', 'Create a reusable subject template or save an existing subject in one click.');
+      : empty('layout-template', t('templates.noTemplates'), t('subject.saveTemplateTitle'));
 
     dialog.innerHTML = '<div class="templates-modal-shell">' +
       '<header class="dialog-header">' +
-        '<div><h2 id="templates-dialog-heading">Subject Templates</h2>' +
-        '<p class="study-muted">Reusable notes structures and relative task schedules</p></div>' +
+        '<div><h2 id="templates-dialog-heading">' + html(t('templates.dialogTitle')) + '</h2>' +
+        '<p class="study-muted">' + html(t('subject.saveTemplateTitle')) + '</p></div>' +
         '<div class="templates-header-tools">' +
-          '<button type="button" class="button primary compact-btn" data-tpl-new>' + icon('plus') + '<span>New Template</span></button>' +
-          '<button type="button" class="icon-button" data-tpl-close aria-label="Close templates">' + icon('x') + '</button>' +
+          '<button type="button" class="button primary compact-btn" data-tpl-new>' + icon('plus') + '<span>' + html(t('common.add')) + '</span></button>' +
+          '<button type="button" class="icon-button" data-tpl-close aria-label="' + html(t('common.close')) + '">' + icon('x') + '</button>' +
         '</div>' +
       '</header>' +
       '<div class="templates-modal-body">' +
@@ -390,7 +390,7 @@ export function createTemplatesController({ getData, mutate, notify, openBlankSu
       if (!tpl) return;
       delBtn.disabled = true;
       try {
-        await mutate(() => request('/templates/' + id, { method: 'DELETE' }), 'Deleted template "' + tpl.name + '".');
+        await mutate(() => request('/templates/' + id, { method: 'DELETE' }), t('templates.deletedTemplate', { name: tpl.name }));
         renderTemplatesDialog();
       } catch (error) {
         delBtn.disabled = false;
@@ -408,7 +408,7 @@ export function createTemplatesController({ getData, mutate, notify, openBlankSu
       btn.disabled = true;
       try {
         await mutate(() => request('/templates/from-subject/' + subjectId, { method: 'POST', body: {} }),
-          'Subject saved as reusable template!');
+          t('templates.savedTemplate', { name: subjects.find(s => s.id === subjectId)?.name || '' }));
         renderTemplatesDialog();
       } catch (error) {
         notify(error.message, true);
@@ -449,7 +449,7 @@ export function createTemplatesController({ getData, mutate, notify, openBlankSu
         await mutate(() => request('/templates' + (isEdit ? '/' + id : ''), {
           method: isEdit ? 'PATCH' : 'POST',
           body: { name, icon: iconValue, defaultNotes, defaultTasks },
-        }), isEdit ? 'Template updated.' : 'Template created.');
+        }), t('templates.savedTemplate', { name }));
         editingTemplate = null;
         renderTemplatesDialog();
       } catch (error) {
@@ -471,8 +471,8 @@ export function createTemplatesController({ getData, mutate, notify, openBlankSu
       try {
         await mutate(() => request('/templates/from-subject/' + subjectId, { method: 'POST', body: {} }),
           undefined, created => {
-            notify('Saved "' + created.name + '"!', false, {
-              label: 'View Templates',
+            notify(t('templates.savedTemplate', { name: created.name }), false, {
+              label: t('templates.dialogTitle'),
               action: 'open-templates',
             });
           });

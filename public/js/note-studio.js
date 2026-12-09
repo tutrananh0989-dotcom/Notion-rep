@@ -1,4 +1,5 @@
 import { request } from './api.js';
+import { t } from './i18n.js';
 import { analyzeNote, knowledgeIndex } from './note-model.js';
 import { setupNoteMenu } from './note-menu.js';
 import { showGraph } from './note-graph.js';
@@ -19,7 +20,7 @@ export function createNoteStudio({ getData, mutate, flushSplit }) {
   function updateCount(panel) {
     const count = analyzeNote(panel.elements.notes.value).cards.length;
     const button = panel.querySelector('[data-recall]');
-    button.textContent = 'Quick Recall (' + count + (count === 1 ? ' card)' : ' cards)');
+    button.textContent = t('notes.quickRecall') + ' (' + count + ')';
     button.disabled = !count;
   }
   function display(panel) {
@@ -67,17 +68,17 @@ export function createNoteStudio({ getData, mutate, flushSplit }) {
   }
   function paintRecall() {
     const s = session, card = s.queue[0];
-    dialog.innerHTML = '<header class="dialog-header"><h2 id="knowledge-title">Quick Recall</h2>' +
-      '<button class="button" data-studio-close>Close</button></header>' +
-      (card ? '<div class="recall-body"><div class="recall-progress">' + (s.total - s.queue.length) + ' of ' + s.total +
-        ' mastered<progress max="' + s.total + '" value="' + (s.total - s.queue.length) + '"></progress></div>' +
-        '<article class="recall-card" tabindex="0" aria-label="Flip card"><small>' + (s.flipped ? 'Answer' : 'Question') +
+    dialog.innerHTML = '<header class="dialog-header"><h2 id="knowledge-title">' + html(t('notes.recallTitle')) + '</h2>' +
+      '<button class="button" data-studio-close>' + html(t('common.close')) + '</button></header>' +
+      (card ? '<div class="recall-body"><div class="recall-progress">' + html(t('notes.recallCardOf', { current: s.total - s.queue.length + 1, total: s.total })) +
+        '<progress max="' + s.total + '" value="' + (s.total - s.queue.length) + '"></progress></div>' +
+        '<article class="recall-card" tabindex="0" aria-label="' + html(t('notes.recallShowAnswer')) + '"><small>' + html(s.flipped ? 'A' : 'Q') +
         '</small><div class="studio-markdown"></div></article><div class="recall-actions">' +
-        (s.flipped ? '<button class="button" data-grade="again"><kbd>1</kbd> Again</button>' +
-          '<button class="button primary" data-grade="good"><kbd>2</kbd> Good</button>' :
-          '<button class="button primary" data-flip>Show answer <kbd>Space</kbd></button>') + '</div></div>' :
-        '<div class="recall-complete"><h3>All cards mastered</h3><p>' + s.total + (s.total === 1 ? ' card' : ' cards') +
-        ' · ' + s.attempts + ' reviews · ' + s.missed + ' marked Again</p><button class="button primary" data-studio-close>Done</button></div>');
+        (s.flipped ? '<button class="button" data-grade="again"><kbd>1</kbd> ' + html(t('notes.recallAgain')) + '</button>' +
+          '<button class="button primary" data-grade="good"><kbd>2</kbd> ' + html(t('notes.recallGood')) + '</button>' :
+          '<button class="button primary" data-flip>' + html(t('notes.recallShowAnswer')) + ' <kbd>Space</kbd></button>') + '</div></div>' :
+        '<div class="recall-complete"><h3>' + html(t('notes.recallDone')) + '</h3><p>' + s.total +
+        ' · ' + html(t('review.reviewsCount', { count: s.attempts })) + '</p><button class="button primary" data-studio-close>' + html(t('common.done')) + '</button></div>');
     if (card) renderNote(dialog.querySelector('.studio-markdown'), s.flipped ? card.back : card.front, knowledgeIndex(getData()));
     if (dialog.open) (dialog.querySelector('.recall-card') || dialog.querySelector('.primary')).focus();
   }

@@ -1,4 +1,5 @@
 import { request } from './api.js';
+import { t } from './i18n.js';
 import { fileKind } from './knowledge.js';
 import { materialUrl } from './knowledge-ui.js';
 import { html, icon, notify, sizeLabel } from './ui.js';
@@ -41,7 +42,7 @@ export function createPreview({ main, getData, mutate }) {
   function updateNotes(subjectId, draft) {
     if (root?.dataset.subjectKey !== key(subjectId)) return;
     const status = root.querySelector('#preview-notes-status');
-    status.textContent = draft?.error ? 'Could not save' : draft ? 'Saving…' : 'Saved';
+    status.textContent = draft?.error ? t('app.tryAgain') : draft ? t('notes.saving') : t('notes.saved');
     status.toggleAttribute('data-error', Boolean(draft?.error));
     root.querySelector('#retry-preview-notes').hidden = !draft?.error;
   }
@@ -92,7 +93,7 @@ export function createPreview({ main, getData, mutate }) {
     const url = item.fileUrl + '?preview=1';
     const fallback = '<div class="preview-file-card">' + icon('file-text') + '<strong>' + html(item.originalName) +
       '</strong><span>' + html(sizeLabel(item.size)) + '</span><a class="button" href="' + html(item.fileUrl) +
-      '?download=1">' + icon('download') + ' Download file</a></div>';
+      '?download=1">' + icon('download') + ' ' + html(t('subject.downloadFile')) + '</a></div>';
     if (!kind) {
       content.innerHTML = fallback;
       return;
@@ -148,15 +149,15 @@ export function createPreview({ main, getData, mutate }) {
       root.innerHTML = '<header class="split-toolbar"><div><h2>' + html(item.title) + '</h2><small>' +
         html(item.originalName + ' · ' + sizeLabel(item.size)) + '</small></div><div class="split-actions">' +
         '<button type="button" class="button" id="split-width" aria-label="Toggle split pane widths"></button>' +
-        '<a class="button" href="' + html(item.fileUrl) + '?download=1">' + icon('download') + ' Download</a>' +
-        '<a class="button" id="split-close" href="' + materialUrl(item) + '">Close Split View</a></div></header>' +
-        '<div class="split-panes"><section class="split-viewer" aria-label="File preview">' +
-        (kind === 'image' ? '<div class="image-zoom" aria-label="Image zoom"><button class="button" data-zoom="-25" aria-label="Zoom out">−</button>' +
-          '<button class="button" data-zoom="0" aria-label="Reset zoom">100%</button><button class="button" data-zoom="25" aria-label="Zoom in">+</button></div>' : '') +
-        '<div class="preview-content"><p class="preview-message">Loading preview…</p></div></section>' +
-        '<section class="split-notes"><header><label for="split-notes">Subject Notes</label>' +
-        '<span id="preview-notes-status" role="status"></span><button id="retry-preview-notes" class="button" hidden>Retry</button></header>' +
-        '<textarea id="split-notes" maxlength="100000" placeholder="Write notes while you review this file…"></textarea></section></div>';
+        '<a class="button" href="' + html(item.fileUrl) + '?download=1">' + icon('download') + ' ' + html(t('common.download')) + '</a>' +
+        '<a class="button" id="split-close" href="' + materialUrl(item) + '">' + html(t('notes.splitClose')) + '</a></div></header>' +
+        '<div class="split-panes"><section class="split-viewer" aria-label="' + html(t('common.preview')) + '">' +
+        (kind === 'image' ? '<div class="image-zoom" aria-label="Zoom"><button class="button" data-zoom="-25" aria-label="-">−</button>' +
+          '<button class="button" data-zoom="0" aria-label="100%">100%</button><button class="button" data-zoom="25" aria-label="+">+</button></div>' : '') +
+        '<div class="preview-content"><p class="preview-message">' + html(t('app.loading')) + '</p></div></section>' +
+        '<section class="split-notes"><header><label for="split-notes">' + html(t('subject.subjectNotes')) + '</label>' +
+        '<span id="preview-notes-status" role="status"></span><button id="retry-preview-notes" class="button" hidden>' + html(t('app.tryAgain')) + '</button></header>' +
+        '<textarea id="split-notes" maxlength="100000" placeholder="' + html(t('subject.writeMarkdown')) + '"></textarea></section></div>';
       main.append(root);
       const editor = root.querySelector('#split-notes');
       const draft = drafts.get(key(subject.id));

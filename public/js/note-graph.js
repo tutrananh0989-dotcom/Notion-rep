@@ -1,11 +1,12 @@
 import { html, subjectUrl } from './ui.js';
+import { t } from './i18n.js';
 import { knowledgeIndex } from './note-model.js';
 
 export function backlinksFooter(data, subject) {
   const sources = [...(knowledgeIndex(data).backlinks.get(subject.id) ?? [])];
-  return '<details class="backlinks"><summary>Backlinks <span>' + sources.length + '</span></summary>' +
+  return '<details class="backlinks"><summary>' + html(t('notes.backlinks')) + ' <span>' + sources.length + '</span></summary>' +
     (sources.length ? '<ul>' + sources.map(s => '<li><a href="' + html(s.href) + '">' + html(s.title) +
-      '</a><small>' + s.type + '</small></li>').join('') + '</ul>' : '<p>No incoming links yet.</p>') + '</details>';
+      '</a><small>' + html(s.type) + '</small></li>').join('') + '</ul>' : '<p>' + html(t('notes.noBacklinks')) + '</p>') + '</details>';
 }
 
 export function showGraph(dialog, data, initialId) {
@@ -18,15 +19,15 @@ export function showGraph(dialog, data, initialId) {
     return [s.id, { x: width / 2 + (subjects.length > 1 ? radius * Math.cos(angle) : 0),
       y: height / 2 + (subjects.length > 1 ? radius * Math.sin(angle) : 0) }];
   }));
-  dialog.innerHTML = '<header class="dialog-header"><h2 id="knowledge-title">Knowledge Graph</h2>' +
-    '<button type="button" class="button" data-studio-close>Close</button></header>' +
-    '<div class="graph-legend"><span>Note link</span><span>Shared tag</span></div><div class="graph-scroll">' +
-    '<svg class="note-graph" aria-label="Subject connections" viewBox="0 0 ' + width + ' ' + height +
+  dialog.innerHTML = '<header class="dialog-header"><h2 id="knowledge-title">' + html(t('notes.graphTitle')) + '</h2>' +
+    '<button type="button" class="button" data-studio-close>' + html(t('common.close')) + '</button></header>' +
+    '<div class="graph-legend"><span>' + html(t('common.notes')) + '</span><span>' + html(t('nav.tags')) + '</span></div><div class="graph-scroll">' +
+    '<svg class="note-graph" aria-label="' + html(t('notes.graphTitle')) + '" viewBox="0 0 ' + width + ' ' + height +
     '" style="min-width:' + Math.round(width * .73) + 'px">' + edges.map(e => {
       const a = positions.get(e.a), b = positions.get(e.b);
       return '<line data-a="' + html(e.a) + '" data-b="' + html(e.b) + '" class="' + (e.linked ? 'linked' : 'shared') +
         '" x1="' + a.x + '" y1="' + a.y + '" x2="' + b.x + '" y2="' + b.y + '"><title>' +
-        html([e.linked && 'Note link', ...e.tags.map(t => '#' + t)].filter(Boolean).join(' · ')) + '</title></line>';
+        html([e.linked && t('common.notes'), ...e.tags.map(tag => '#' + tag)].filter(Boolean).join(' · ')) + '</title></line>';
     }).join('') + subjects.map(s => {
       const { x, y } = positions.get(s.id);
       const short = s.name.length > 20 ? s.name.slice(0, 19) + '…' : s.name;
@@ -49,8 +50,8 @@ export function showGraph(dialog, data, initialId) {
       node.classList.toggle('is-dim', !selected && !neighbors.has(node.dataset.node));
     }
     dialog.querySelector('.graph-selection').innerHTML = '<div><strong>' + html(subject.name) +
-      '</strong><p>' + neighbors.size + (neighbors.size === 1 ? ' connected subject' : ' connected subjects') +
-      '</p></div><a class="button" data-open-node href="' + subjectUrl(id, 'notes') + '">Open subject</a>';
+      '</strong><p>' + neighbors.size + ' ' + html(t('app.subjects').toLowerCase()) +
+      '</p></div><a class="button" data-open-node href="' + subjectUrl(id, 'notes') + '">' + html(t('common.open')) + '</a>';
   }
   function navigate(id) { dialog.close(); location.hash = subjectUrl(id, 'notes'); }
   svg.addEventListener('click', e => { const node = e.target.closest('[data-node]'); if (node) select(node.dataset.node); });

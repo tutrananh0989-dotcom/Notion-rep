@@ -4,6 +4,7 @@ import { createAppearanceController, createCoverController } from './appearance.
 import { setupCommands } from './commands.js';
 import { createFocusStudio } from './focus.js';
 import { closeEditor, importForm, materialForm, openEditor, parseTaskForm, subjectForm, taskForm } from './forms.js';
+import { getLanguage, setLanguage, t } from './i18n.js';
 import { captureBar, createInbox, inboxPage } from './inbox.js';
 import { createKanbanController, kanbanBoard } from './kanban.js';
 import { normalizeTag, readingStatuses } from './knowledge.js';
@@ -107,58 +108,120 @@ function syncTagOptions(input) {
   if (list.innerHTML !== options) list.innerHTML = options;
 }
 
+function syncStaticChrome() {
+  const lang = getLanguage();
+  const setText = (sel, key) => {
+    const el = document.querySelector(sel);
+    if (el) el.textContent = t(key);
+  };
+  const setAttr = (sel, attr, key) => {
+    const el = document.querySelector(sel);
+    if (el) el.setAttribute(attr, t(key));
+  };
+  setText('.skip-link', 'app.skipToContent');
+  setText('.brand-copy small', 'app.subtitle');
+  setText('.sidebar nav[aria-label] > .nav-heading', 'app.workspace');
+  setText('.local-status > span:last-child', 'app.storedOnDevice');
+  setAttr('.sidebar-scrim', 'aria-label', 'app.closeNav');
+  setAttr('.sidebar-toggle', 'aria-label', 'app.toggleNav');
+  setAttr('.sidebar-toggle', 'title', 'app.toggleNav');
+  setAttr('#command-trigger', 'aria-label', 'app.openCommandPalette');
+  setAttr('#command-trigger', 'title', 'app.openCommandPalette');
+  setAttr('#command-palette', 'aria-label', 'commands.ariaLabel');
+  setAttr('#command-search', 'aria-label', 'commands.searchAria');
+  setAttr('#command-search', 'placeholder', 'commands.placeholder');
+  setAttr('#command-close', 'aria-label', 'commands.closeAria');
+  setAttr('#command-results', 'aria-label', 'commands.resultsAria');
+  setText('#command-empty', 'commands.empty');
+  setText('#focus-quotes-heading', 'focus.quotesTitle');
+  setText('#focus-checkin-heading', 'focus.checkinHeading');
+  setText('label[for="checkin-summary"]', 'focus.checkinQuestion');
+  setAttr('#checkin-summary', 'placeholder', 'focus.checkinPlaceholder');
+  setText('.focus-rating-field legend', 'focus.checkinRatingLegend');
+  setAttr('#focus-checkin-ratings', 'aria-label', 'focus.checkinRatingAria');
+  setText('#focus-checkin-form button[data-action="focus-checkin-skip"].button', 'common.skip');
+  setText('#focus-checkin-form button[type="submit"]', 'focus.checkinSave');
+  setAttr('#global-mini-timer', 'aria-label', 'focus.miniTimerAria');
+  const navMap = {
+    dashboard: 'nav.dashboard', today: 'nav.today', inbox: 'nav.inbox', tags: 'nav.tags',
+    tasks: 'nav.tasks', roadmap: 'nav.roadmap', focus: 'nav.focus', review: 'nav.review',
+    analytics: 'nav.analytics', trash: 'nav.trash', settings: 'nav.settings',
+  };
+  for (const [nav, key] of Object.entries(navMap)) {
+    const link = document.querySelector('[data-nav="' + nav + '"]');
+    if (!link) continue;
+    const label = t(key);
+    link.setAttribute('title', label);
+    const span = link.querySelector(':scope > span:not(.inbox-count)');
+    if (span) span.textContent = label;
+  }
+  const langToggle = document.querySelector('#language-toggle');
+  if (langToggle) {
+    langToggle.setAttribute('aria-label', t('app.languageSwitchLabel'));
+    langToggle.setAttribute('title', t('app.languageSwitchLabel'));
+    const labelEl = langToggle.querySelector('.lang-toggle-label');
+    if (labelEl) labelEl.textContent = t('app.language');
+    langToggle.querySelectorAll('[data-lang-pill]').forEach(pill => {
+      pill.classList.toggle('is-active', pill.dataset.langPill === lang);
+    });
+  }
+}
+
 function renderChrome(current, crumbs = []) {
   syncSidebar();
+  syncStaticChrome();
   appearance.sync();
   document.querySelectorAll('[data-nav]').forEach(link => {
     const active = link.dataset.nav === current.section || (link.dataset.nav === 'tasks' && current.section === 'task');
     if (active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   });
-  breadcrumbs.innerHTML = '<a href="#/" class="crumb-home">Workspace</a>' +
+  breadcrumbs.innerHTML = '<a href="#/" class="crumb-home">' + html(t('app.workspace')) + '</a>' +
     crumbs.map(([name, href]) => icon('chevron-right') + (href ?
       '<a href="' + html(href) + '">' + html(name) + '</a>' :
       '<span aria-current="page">' + html(name) + '</span>')).join('');
   if (!data) return;
   const inboxBadge = document.querySelector('#inbox-count');
   inboxBadge.textContent = data.inbox.length;
-  document.querySelector('[data-nav="inbox"]').setAttribute('aria-label', 'Inbox, ' + data.inbox.length + ' items');
+  document.querySelector('[data-nav="inbox"]').setAttribute('aria-label', t('nav.inboxAria', { count: data.inbox.length }));
   const trashBadge = document.querySelector('#trash-count');
   if (trashBadge) {
     const trashTotal = data.trash?.length ?? 0;
     trashBadge.textContent = trashTotal || '';
     trashBadge.hidden = !trashTotal;
-    document.querySelector('[data-nav="trash"]')?.setAttribute('aria-label', 'Trash, ' + trashTotal + (trashTotal === 1 ? ' item' : ' items'));
+    document.querySelector('[data-nav="trash"]')?.setAttribute('aria-label',
+      trashTotal === 1 ? t('nav.trashAriaOne') : t('nav.trashAriaMany', { count: trashTotal }));
   }
   const todayBadge = document.querySelector('#today-count');
   if (todayBadge) {
     const todayTotal = todayActionCount(data);
     todayBadge.textContent = todayTotal || '';
     todayBadge.hidden = !todayTotal;
-    document.querySelector('[data-nav="today"]')?.setAttribute('aria-label', 'Today, ' + todayTotal + ' actionable tasks');
+    document.querySelector('[data-nav="today"]')?.setAttribute('aria-label', t('nav.todayAria', { count: todayTotal }));
   }
   const reviewBadge = document.querySelector('#review-count');
   if (reviewBadge) {
     const dueTotal = dueReviewCount(data);
     reviewBadge.textContent = dueTotal || '';
     reviewBadge.hidden = !dueTotal;
-    document.querySelector('[data-nav="review"]')?.setAttribute('aria-label', 'Review Queue, ' + dueTotal + ' due today');
+    document.querySelector('[data-nav="review"]')?.setAttribute('aria-label', t('nav.reviewAria', { count: dueTotal }));
   }
   syncTagOptions(document.activeElement);
   const selectedSubject = current.section === 'task' ?
     data.tasks.find(item => item.id === current.id)?.subjectId : current.id;
-  subjectNav.innerHTML = '<div class="nav-heading subjects-heading"><span>Subjects</span>' +
-    iconAction('New subject', 'new-subject', 'plus') + '</div>' +
+  subjectNav.innerHTML = '<div class="nav-heading subjects-heading"><span>' + html(t('app.subjects')) + '</span>' +
+    iconAction(t('common.newSubject'), 'new-subject', 'plus') + '</div>' +
     data.subjects.map(subject => '<a href="' + subjectUrl(subject.id) + '" class="nav-link subject-link" title="' +
       html(subject.name) + '" aria-label="' + html(subject.name) + '"' +
       (selectedSubject === subject.id ? ' aria-current="page"' : '') + '>' + subjectMark(subject, 'small-mark') +
       '<span class="subject-nav-name">' + html(subject.name) + '</span></a>').join('');
   topbarActions.innerHTML = current.section === 'dashboard' && data.subjects.length ?
-    action('New task', 'new-task', { glyph: 'plus', style: 'topbar-task' }) : '';
+    action(t('common.newTask'), 'new-task', { glyph: 'plus', style: 'topbar-task' }) : '';
 }
 
 function render() {
   if (!data) return;
+  setLanguage(data.settings?.language || 'en');
   document.querySelector('#command-trigger').disabled = false;
   focus.useWorkspace(data.workspaceId);
   const current = route();
@@ -173,64 +236,64 @@ function render() {
   switch (current.section) {
     case 'today':
       uiState.todayTab = current.todayTab || 'overview';
-      crumbs = uiState.todayTab === 'schedule' ? [['Today', '#/today'], ['Hourly Schedule']] : [['Today']];
+      crumbs = uiState.todayTab === 'schedule' ? [[t('nav.today'), '#/today'], [t('nav.hourlySchedule')]] : [[t('nav.today')]];
       content = todayPage(data, uiState);
       break;
     case 'subjects':
-      crumbs = [[subject?.name || 'Subject']];
+      crumbs = [[subject?.name || t('common.subject')]];
       split = current.preview && data.resources.find(item => item.id === current.materialId && item.subjectId === current.id && item.type === 'file');
       content = subject && subjectPage(data, subject, current.tab, filters, split, uiState, roadmap);
       break;
     case 'inbox':
-      crumbs = [['Inbox']];
+      crumbs = [[t('nav.inbox')]];
       content = inboxPage(data);
       break;
     case 'trash':
-      crumbs = [['Trash']];
+      crumbs = [[t('nav.trash')]];
       content = trashPage(data);
       break;
     case 'tags':
-      crumbs = current.tag ? [['Tags', '#/tags'], ['#' + current.tag]] : [['Tags']];
+      crumbs = current.tag ? [[t('nav.tags'), '#/tags'], ['#' + current.tag]] : [[t('nav.tags')]];
       content = tagsPage(data, current.tag);
       break;
     case 'task': {
       const parent = data.subjects.find(item => item.id === task?.subjectId);
-      crumbs = [['All Tasks', '#/tasks'], [task?.title || 'Task']];
+      crumbs = [[t('nav.tasks'), '#/tasks'], [task?.title || t('common.task')]];
       if (parent) crumbs.splice(1, 0, [parent.name, subjectUrl(parent.id)]);
       content = task && taskPage(data, task, uiState);
       break;
     }
     case 'tasks':
       if (roadmap.subjectId && !data.subjects.some(item => item.id === roadmap.subjectId)) roadmap.subjectId = '';
-      crumbs = [['All Tasks']];
+      crumbs = [[t('nav.tasks')]];
       content = allTasks(data, filters, uiState, roadmap);
       break;
     case 'roadmap':
       if (roadmap.subjectId && !data.subjects.some(item => item.id === roadmap.subjectId)) roadmap.subjectId = '';
-      crumbs = [['Roadmap']];
+      crumbs = [[t('nav.roadmap')]];
       content = roadmapPage(data, roadmap);
       break;
     case 'focus':
-      crumbs = [['Focus Studio']];
+      crumbs = [[t('nav.focus')]];
       break;
     case 'review':
-      crumbs = [['Review Queue']];
+      crumbs = [[t('nav.review')]];
       content = reviewPage(data);
       break;
     case 'analytics':
-      crumbs = [['Analytics & Heatmap']];
+      crumbs = [[t('nav.analytics')]];
       content = analytics.page(data);
       break;
     case 'settings':
-      crumbs = [['Settings']];
+      crumbs = [[t('nav.settings')]];
       content = settingsPage(data.settings);
       break;
     case 'dashboard':
-      crumbs = [['Dashboard']];
+      crumbs = [[t('nav.dashboard')]];
       content = captureBar(true) + dashboard(data);
       break;
   }
-  const title = crumbs.at(-1)[0] + ' · Study Desk';
+  const title = crumbs.at(-1)[0] + ' · ' + t('app.name');
   const active = document.activeElement;
   const selector = focusSelector(active);
   const previousChart = main.querySelector('#roadmap-gantt');
@@ -255,8 +318,8 @@ function render() {
       main.innerHTML = '<div id="page-content"></div>';
       page = main.firstElementChild;
     }
-    page.innerHTML = content || empty('book-open', 'This item is missing', 'It may have been removed from the workspace.',
-      '<a class="button" href="#/">Go to dashboard</a>');
+    page.innerHTML = content || empty('book-open', t('app.missingItemTitle'), t('app.missingItemDesc'),
+      '<a class="button" href="#/">' + html(t('app.goToDashboard')) + '</a>');
     if (split) {
       preview.sync(subject, split);
       const pane = main.querySelector('#subject-split');
@@ -332,8 +395,8 @@ async function load() {
   } catch (error) {
     notify(error.message, true);
     renderChrome(route());
-    main.innerHTML = empty('circle-alert', 'Could not load Study Desk', error.message,
-      action('Try again', 'reload', { glyph: 'refresh-cw' }));
+    main.innerHTML = empty('circle-alert', t('app.loadErrorTitle'), error.message,
+      action(t('app.tryAgain'), 'reload', { glyph: 'refresh-cw' }));
     refreshIcons();
   }
 }
@@ -366,7 +429,7 @@ function updateTags(form, value, remove = false) {
   const original = input.value;
   form.dataset.saving = 'true';
   return mutate(() => request('/' + collection + '/' + id + '/tags/' + encodeURIComponent(tag),
-    { method: remove ? 'DELETE' : 'PUT' }), 'Tags saved.', () => {
+    { method: remove ? 'DELETE' : 'PUT' }), t('toast.tagsSaved'), () => {
     const current = document.getElementById(input.id);
     if (!remove && current?.value === original) current.value = '';
   }).finally(() => { delete form.dataset.saving; });
@@ -374,19 +437,19 @@ function updateTags(form, value, remove = false) {
 
 function editSubject(subject) {
   openEditor({
-    title: subject ? 'Edit subject' : 'New subject', content: subjectForm(subject),
-    submit: subject ? 'Save changes' : 'Create subject',
+    title: subject ? t('form.editSubject') : t('form.newSubject'), content: subjectForm(subject),
+    submit: subject ? t('common.saveChanges') : t('form.createSubject'),
     deleteAction: subject && (() => deleteItem('subjects', subject)),
-    onSubmit: form => save('subjects', subject?.id, Object.fromEntries(form), subject ? 'Subject saved.' : 'Subject created.'),
+    onSubmit: form => save('subjects', subject?.id, Object.fromEntries(form), subject ? t('toast.subjectSaved') : t('toast.subjectCreated')),
   });
 }
 
 function editTask(task, subjectId, defaults = {}) {
   if (!data.subjects.length) return editSubject();
   openEditor({
-    title: task ? 'Edit task' : 'New task',
+    title: task ? t('form.editTask') : t('form.newTask'),
     content: taskForm(data.subjects, task ?? { subjectId, ...defaults }),
-    submit: task ? 'Save changes' : 'Create task',
+    submit: task ? t('common.saveChanges') : t('form.createTask'),
     deleteAction: task && (() => deleteItem('tasks', task)),
     onSubmit: form => {
       const fields = parseTaskForm(form, task);
@@ -397,13 +460,13 @@ function editTask(task, subjectId, defaults = {}) {
         body: fields,
       }), undefined, updated => {
         if (rollingOver && updated.status === 'Not Started' && updated.deadline) {
-          notify('Completed! Next occurrence scheduled for ' + updated.deadline, false, {
-            label: 'Stop Repeating',
+          notify(t('recurrence.rolledOver', { date: updated.deadline }), false, {
+            label: t('recurrence.stopRepeating'),
             action: 'stop-recurrence-done',
             id: updated.id,
           });
         } else {
-          notify(task ? 'Task saved.' : 'Task created.');
+          notify(task ? t('toast.taskSaved') : t('toast.taskCreated'));
         }
       });
     },
@@ -413,14 +476,14 @@ function editTask(task, subjectId, defaults = {}) {
 function editMilestone(milestone) {
   closeEditor();
   openEditor({
-    title: milestone ? 'Edit milestone' : 'New milestone',
+    title: milestone ? t('milestones.editTitle') : t('milestones.newTitle'),
     content: milestoneForm(data.subjects, milestone),
-    submit: milestone ? 'Save changes' : 'Pin milestone',
+    submit: milestone ? t('common.saveChanges') : t('milestones.pinSubmit'),
     deleteAction: milestone && (() => confirmDeleteMilestone(milestone)),
     onSubmit: form => {
       const fields = Object.fromEntries(form);
       if (!fields.subjectId) fields.subjectId = null;
-      return save('milestones', milestone?.id, fields, milestone ? 'Milestone updated.' : 'Milestone pinned to Dashboard.');
+      return save('milestones', milestone?.id, fields, milestone ? t('toast.milestoneUpdated') : t('toast.milestonePinned'));
     },
   });
 }
@@ -428,20 +491,20 @@ function editMilestone(milestone) {
 function confirmDeleteMilestone(milestone) {
   closeEditor();
   openEditor({
-    title: 'Delete milestone?',
+    title: t('milestones.deleteTitle'),
     danger: true,
-    submit: 'Delete milestone',
-    content: '<p class="dialog-note full-field">Remove milestone <strong>' + html(milestone.title) + '</strong> from your workspace?</p>',
-    onSubmit: () => mutate(() => request('/milestones/' + milestone.id, { method: 'DELETE' }), 'Milestone deleted.'),
+    submit: t('milestones.deleteSubmit'),
+    content: '<p class="dialog-note full-field">' + t('milestones.deleteConfirm', { title: '<strong>' + html(milestone.title) + '</strong>' }) + '</p>',
+    onSubmit: () => mutate(() => request('/milestones/' + milestone.id, { method: 'DELETE' }), t('toast.milestoneDeleted')),
   });
 }
 
 function manageMilestones() {
   closeEditor();
   openEditor({
-    title: 'Manage Milestones',
+    title: t('milestones.manageTitle'),
     content: milestonesManagerMarkup(data),
-    submit: 'Done',
+    submit: t('common.done'),
     onSubmit: () => Promise.resolve(),
   });
 }
@@ -451,12 +514,12 @@ function editMaterial(subjectId, taskId, resource) {
   const tasks = data.tasks.filter(item => item.subjectId === subjectId);
   const lockedTaskId = drawer.open && drawer.dataset.taskId === taskId ? taskId : undefined;
   openEditor({
-    title: resource ? 'Edit material' : 'Add material',
+    title: resource ? t('form.editMaterial') : t('form.addMaterial'),
     content: materialForm(subject, tasks, resource ?? { taskId }, Boolean(resource), lockedTaskId),
-    submit: resource ? 'Save changes' : 'Add material',
+    submit: resource ? t('common.saveChanges') : t('form.addMaterial'),
     focusAfterClose: lockedTaskId ? drawerAttachmentButton : undefined,
     onSubmit: form => save('resources', resource?.id, form.get('type') === 'file' ? form : Object.fromEntries(form),
-      resource ? 'Material saved.' : form.get('type') === 'file' ? 'File uploaded.' : 'Material added.'),
+      resource ? t('toast.materialSaved') : form.get('type') === 'file' ? t('toast.fileUploaded') : t('toast.materialAdded')),
   });
 }
 
@@ -473,8 +536,15 @@ function deleteItem(collection, item) {
   }).then(() => notifyDeleted(item.name || item.title, trashId));
 }
 
-function setSettings(fields) {
-  return mutate(() => request('/settings', { method: 'PATCH', body: fields }), 'Settings saved.');
+function setSettings(fields, message = t('toast.settingsSaved')) {
+  return mutate(() => request('/settings', { method: 'PATCH', body: fields }), message);
+}
+
+function switchLanguage(nextLang) {
+  const lang = nextLang === 'vi' ? 'vi' : 'en';
+  if (!data || data.settings?.language === lang) return;
+  setLanguage(lang);
+  return setSettings({ language: lang }, t('app.languageSaved'));
 }
 
 async function loadBackups(list) {
@@ -484,28 +554,27 @@ async function loadBackups(list) {
     list.innerHTML = backupRows(rows);
     refreshIcons();
   } catch (error) {
-    list.innerHTML = '<div class="setting-row"><p>' + html(error.message) + '</p>' + action('Try again', 'reload') + '</div>';
+    list.innerHTML = '<div class="setting-row"><p>' + html(error.message) + '</p>' + action(t('app.tryAgain'), 'reload') + '</div>';
   }
 }
 
 function restoreSnapshot(filename) {
   openEditor({
-    title: 'Restore snapshot?', submit: 'Restore workspace', danger: true,
-    content: '<p class="dialog-note full-field">Restore <strong>' + html(filename) +
-      '</strong>? This replaces your workspace and clears the current timer. A pre-restore snapshot saves your current data first.</p>',
+    title: t('settings.restoreSnapshotTitle'), submit: t('form.restoreWorkspace'), danger: true,
+    content: '<p class="dialog-note full-field">' + t('settings.restoreSnapshotBody', { filename: '<strong>' + html(filename) + '</strong>' }) + '</p>',
     onSubmit: () => mutate(() => request('/backups/' + encodeURIComponent(filename) + '/restore', { method: 'POST' }),
-      'Workspace restored.', undefined, true),
+      t('toast.workspaceRestored'), undefined, true),
   });
 }
 
 function replaceWorkspace(action) {
   const sample = action === 'sample';
-  const label = sample ? 'Load sample workspace' : 'Reset workspace';
+  const label = sample ? t('settings.loadSample') : t('settings.resetWorkspace');
   openEditor({
     title: label + '?', submit: label, danger: true,
-    content: '<p class="dialog-note full-field">This replaces your Inbox, subjects, tasks, materials, uploaded files, Trash, study history, and settings. It also clears the current timer. Export a backup first to keep a copy.</p>',
+    content: '<p class="dialog-note full-field">' + html(t('settings.replaceWarning')) + '</p>',
     onSubmit: () => mutate(() => request('/workspace/' + action, { method: 'POST', body: { confirm: true } }),
-      sample ? 'Sample workspace loaded.' : 'Workspace reset.', undefined, true),
+      sample ? t('toast.sampleLoaded') : t('toast.workspaceReset'), undefined, true),
   });
 }
 
@@ -525,15 +594,15 @@ setupCommands({
     const current = route();
     const task = current.section === 'task' && data.tasks.find(item => item.id === current.id);
     const subject = data.subjects.find(item => item.id === (task?.subjectId || current.id)) || data.subjects[0];
-    return { label: focus.sessionActive ? 'Return to current Focus session' : 'Start a quick Focus session',
-      detail: focus.sessionActive ? 'Focus Studio' : subject ? '25 min · ' + subject.name : 'Create a subject to get started',
+    return { label: focus.sessionActive ? t('commands.returnFocus') : t('commands.startQuickFocus'),
+      detail: focus.sessionActive ? t('nav.focus') : subject ? t('commands.quickFocusDetail', { subject: subject.name }) : t('commands.createSubjectDetail'),
       glyph: 'timer', href: '#/focus', quick: true, subjectId: subject?.id, taskId: task?.id };
   },
   choose(command) {
     void analytics.flush();
-    if (document.querySelector('#editor[open] [type="submit"]:disabled')) return notify('Wait for the current save to finish.');
+    if (document.querySelector('#editor[open] [type="submit"]:disabled')) return notify(t('app.waitForSave'));
     if (document.querySelector('dialog[open] form[data-dirty], main form[data-dirty]') &&
-      !window.confirm('Leave this form and discard unsaved changes?')) return;
+      !window.confirm(t('app.discardChangesConfirm'))) return;
     for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
     sidebarOpen = false;
     syncSidebar();
@@ -642,26 +711,26 @@ function moveRoadmapTask(id, { offset, anchor, after }) {
     if (!focus.isConnected && document.activeElement === main) {
       main.querySelector('[data-action="open-roadmap-task"][data-id="' + CSS.escape(id) + '"]')?.focus();
     }
-    notify('Roadmap order saved.');
+    notify(t('toast.roadmapOrderSaved'));
   });
 }
 
 function toggleTaskCompletion(taskId, completed) {
   if (!completed) {
-    return save('tasks', taskId, { status: 'Not Started' }, 'Task reopened.');
+    return save('tasks', taskId, { status: 'Not Started' }, t('toast.taskReopened'));
   }
   return mutate(() => request('/tasks/' + taskId + '/complete', {
     method: 'POST',
     body: { completedDate: dateKey() },
   }), undefined, result => {
     if (result.rolledOver) {
-      notify('Completed! Next occurrence scheduled for ' + result.nextDate, false, {
-        label: 'Stop Repeating',
+      notify(t('recurrence.rolledOver', { date: result.nextDate }), false, {
+        label: t('recurrence.stopRepeating'),
         action: 'stop-recurrence-done',
         id: taskId,
       });
     } else {
-      notify('Task completed.');
+      notify(t('toast.taskCompleted'));
     }
   });
 }
@@ -689,9 +758,9 @@ function startTaskFocus(taskId) {
   }
   setTimeout(() => document.querySelector('#focus-primary')?.focus(), 0);
   if (selected) {
-    notify('Focus Studio ready for "' + task.title + '".');
+    notify(t('toast.focusReady', { name: task.title }));
   } else {
-    notify('A focus session is already active. Reset timer to switch tasks.');
+    notify(t('toast.focusBusyTask'));
   }
 }
 
@@ -707,9 +776,9 @@ function startSubjectFocus(subjectId, blockLabel = '') {
   }
   setTimeout(() => document.querySelector('#focus-primary')?.focus(), 0);
   if (selected) {
-    notify('Focus Studio ready for "' + (blockLabel || subject.name) + '".');
+    notify(t('toast.focusReady', { name: blockLabel || subject.name }));
   } else {
-    notify('A focus session is already active. Reset timer to switch targets.');
+    notify(t('toast.focusBusyTarget'));
   }
 }
 
@@ -735,10 +804,12 @@ const actions = {
   },
   theme: () => data && setSettings({ theme: data.settings.theme === 'dark' ? 'light' : 'dark' }),
   'set-theme': theme => setSettings({ theme }),
+  'toggle-language': () => switchLanguage(getLanguage() === 'vi' ? 'en' : 'vi'),
+  'set-language': lang => switchLanguage(lang),
   'backup-now': async (_id, button) => {
     button.disabled = true;
     try {
-      await mutate(() => request('/backups/now', { method: 'POST' }), 'Snapshot saved.');
+      await mutate(() => request('/backups/now', { method: 'POST' }), t('toast.snapshotSaved'));
     } finally {
       button.disabled = false;
     }
@@ -781,19 +852,19 @@ const actions = {
   'stop-recurrence': id => mutate(() => request('/tasks/' + id + '/stop-recurrence', {
     method: 'POST',
     body: { markDone: false },
-  }), 'Task will no longer repeat.'),
+  }), t('recurrence.stopped')),
   'stop-recurrence-done': id => {
     hideToast();
     return mutate(() => request('/tasks/' + id + '/stop-recurrence', {
       method: 'POST',
       body: { markDone: true },
-    }), 'Stopped repeating and marked task Done.');
+    }), t('recurrence.stoppedDone'));
   },
   'today-pin': id => updateTodayTopThree(list => {
     if (list.includes(id) || list.length >= 3) return null;
     return [...list, id];
-  }, 'Pinned to Today’s Top 3 Priorities.'),
-  'today-unpin': id => updateTodayTopThree(list => list.filter(item => item !== id), 'Removed from Top 3 Priorities.'),
+  }, t('toast.pinnedTop3')),
+  'today-unpin': id => updateTodayTopThree(list => list.filter(item => item !== id), t('toast.unpinnedTop3')),
   'toggle-subtasks': id => {
     if (expandedSubtasks.has(id)) expandedSubtasks.delete(id);
     else expandedSubtasks.add(id);
@@ -832,7 +903,7 @@ const actions = {
     const [taskId, subtaskId] = compositeId.split(':');
     return mutate(() => request('/tasks/' + taskId + '/subtasks/' + subtaskId, {
       method: 'DELETE',
-    }), 'Subtask deleted.');
+    }), t('toast.subtaskDeleted'));
   },
   'radar-select-day': day => {
     if (route().section === 'today') {
@@ -882,7 +953,7 @@ const actions = {
       const item = data.resources.find(resource => resource.id === id);
       const index = readingStatuses.indexOf(item.readingStatus);
       return request('/resources/' + id, { method: 'PATCH', body: { readingStatus: readingStatuses[(index + 1) % readingStatuses.length] } });
-    }, 'Reading status saved.').finally(() => { button.disabled = false; });
+    }, t('toast.readingStatusSaved')).finally(() => { button.disabled = false; });
   },
   'clear-filters': () => {
     Object.assign(filters, { search: '', status: '', priority: '', kanbanSubjectId: '' });
@@ -891,17 +962,17 @@ const actions = {
   },
   export: async () => {
     await exportBackup();
-    notify('Backup downloaded.');
+    notify(t('toast.backupDownloaded'));
   },
   'export-calendar': async subjectId => {
     await exportCalendar({ subjectId });
-    notify('Calendar downloaded as workspace-schedule.ics.');
+    notify(t('common.calendarDownloaded'));
   },
   'sample-workspace': () => replaceWorkspace('sample'),
   'reset-workspace': () => replaceWorkspace('reset'),
   import: () => openEditor({
-    title: 'Restore workspace', content: importForm(), submit: 'Restore workspace', danger: true,
-    onSubmit: form => mutate(() => importBackup(form.get('backup')), 'Workspace restored.', undefined, true),
+    title: t('form.restoreWorkspace'), content: importForm(), submit: t('form.restoreWorkspace'), danger: true,
+    onSubmit: form => mutate(() => importBackup(form.get('backup')), t('toast.workspaceRestored'), undefined, true),
   }),
 };
 
@@ -1002,7 +1073,7 @@ document.addEventListener('change', async event => {
     target.disabled = true;
     try {
       await updateTodayTopThree(list => (list.includes(taskId) || list.length >= 3 ? null : [...list, taskId]),
-        'Pinned to Today’s Top 3 Priorities.');
+        t('toast.pinnedTop3'));
     } catch (error) {
       target.value = '';
       target.disabled = false;
@@ -1110,7 +1181,7 @@ async function addRoadmapTask(form) {
   form.inert = true;
   form.querySelector('.form-error').hidden = true;
   try {
-    await mutate(() => request('/tasks', { method: 'POST', body: fields }), 'Task added to ' + subject.name + '.', () => {
+    await mutate(() => request('/tasks', { method: 'POST', body: fields }), t('toast.taskAddedToRoadmap'), () => {
       roadmap.adding = false;
     });
     if (route().section === 'roadmap') main.querySelector('[data-action="roadmap-add"]')?.focus();
@@ -1134,9 +1205,9 @@ async function saveRoadmapNotes(form) {
   feedback.textContent = '';
   feedback.classList.remove('form-error');
   try {
-    await save('tasks', drawer.dataset.taskId, { notes }, 'Notes saved.');
+    await save('tasks', drawer.dataset.taskId, { notes }, t('toast.notesSaved'));
     if (form.elements.notes.value === notes) delete form.dataset.dirty;
-    if (form.elements.notes.value === notes) feedback.textContent = 'Notes saved.';
+    if (form.elements.notes.value === notes) feedback.textContent = t('toast.notesSaved');
   } catch (error) {
     notify(error.message, true);
     feedback.textContent = error.message;
@@ -1159,7 +1230,7 @@ document.addEventListener('submit', async event => {
       await mutate(() => request('/tasks/' + taskId + '/subtasks', {
         method: 'POST',
         body: { title },
-      }), 'Subtask added.', () => {
+      }), t('toast.subtaskAdded'), () => {
         if (inDrawer) {
           const input = drawer.querySelector('.subtask-add-form input[name="title"]');
           if (input) input.value = '';
@@ -1185,7 +1256,7 @@ document.addEventListener('submit', async event => {
       await mutate(() => request('/tasks/' + taskId + '/subtasks/' + subtaskId, {
         method: 'PATCH',
         body: { title },
-      }), 'Subtask saved.', () => {
+      }), t('toast.subtaskUpdated'), () => {
         uiState.editingSubtaskId = '';
         drawerSubtaskMarkup = undefined;
       });
@@ -1207,7 +1278,7 @@ document.addEventListener('submit', async event => {
       await mutate(() => request('/settings/goals', {
         method: 'PATCH',
         body: { dailyMinutes, weeklyMinutes },
-      }), 'Study goals saved.', () => {
+      }), t('dashboard.studyGoalsUpdated'), () => {
         analytics.closeGoalsEditor();
       });
     } catch (error) {
@@ -1236,7 +1307,7 @@ document.addEventListener('submit', async event => {
       await mutate(() => request('/settings/capacity', {
         method: 'PATCH',
         body: { dailyCapacityMinutes },
-      }), 'Daily capacity saved.', () => {
+      }), t('toast.capacitySaved'), () => {
         uiState.editingCapacity = false;
       });
     } catch (error) {
@@ -1271,7 +1342,7 @@ document.addEventListener('submit', async event => {
   try {
     const fields = { notes: form.elements.notes.value, workspaceId: data.workspaceId };
     await preview.flush(form.dataset.id);
-    await save('subjects', form.dataset.id, fields, 'Notes saved.');
+    await save('subjects', form.dataset.id, fields, t('toast.notesSaved'));
   } catch (error) {
     notify(error.message, true);
   } finally {

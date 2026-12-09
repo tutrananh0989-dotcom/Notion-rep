@@ -1,13 +1,14 @@
 import { html, icon, refreshIcons, subjectUrl } from './ui.js';
+import { t } from './i18n.js';
 
-const views = [
-  ['Dashboard', '#/', 'layout-dashboard'], ['Today', '#/today', 'calendar-check'],
-  ['Today · Hourly Schedule', '#/today/schedule', 'calendar-clock'],
-  ['All Tasks', '#/tasks', 'list-todo'], ['Roadmap', '#/roadmap', 'route'],
-  ['Focus Studio', '#/focus', 'timer'], ['Review Queue', '#/review', 'brain'],
-  ['Analytics & Heatmap', '#/analytics', 'chart-no-axes-column'],
-  ['Settings', '#/settings', 'settings'], ['Inbox', '#/inbox', 'inbox'], ['Tags', '#/tags', 'tag'],
-  ['Trash', '#/trash', 'trash-2'],
+const viewEntries = [
+  ['nav.dashboard', '#/', 'layout-dashboard'], ['nav.today', '#/today', 'calendar-check'],
+  ['nav.todaySchedule', '#/today/schedule', 'calendar-clock'],
+  ['nav.tasks', '#/tasks', 'list-todo'], ['nav.roadmap', '#/roadmap', 'route'],
+  ['nav.focus', '#/focus', 'timer'], ['nav.review', '#/review', 'brain'],
+  ['nav.analytics', '#/analytics', 'chart-no-axes-column'],
+  ['nav.settings', '#/settings', 'settings'], ['nav.inbox', '#/inbox', 'inbox'], ['nav.tags', '#/tags', 'tag'],
+  ['nav.trash', '#/trash', 'trash-2'],
 ];
 
 export function setupCommands({ getData, quickCommand, choose }) {
@@ -23,13 +24,13 @@ export function setupCommands({ getData, quickCommand, choose }) {
     const data = getData();
     const names = new Map(data.subjects.map(item => [item.id, item.name]));
     const commands = [
-      ...views.map(([label, href, glyph]) => ({ label, href, glyph, detail: 'View' })),
+      ...viewEntries.map(([key, href, glyph]) => ({ label: t(key), href, glyph, detail: t('commands.detailView') })),
       quickCommand(),
-      ...data.subjects.map(item => ({ label: item.name, href: subjectUrl(item.id), glyph: 'book-open', detail: 'Subject' })),
+      ...data.subjects.map(item => ({ label: item.name, href: subjectUrl(item.id), glyph: 'book-open', detail: t('commands.detailSubject') })),
       ...data.tasks.map(item => ({ label: item.title, href: '#/tasks/' + item.id, glyph: 'list-todo',
-        detail: 'Task · ' + names.get(item.subjectId), keywords: item.notes })),
+        detail: t('commands.detailTask', { subject: names.get(item.subjectId) }), keywords: item.notes })),
       ...data.resources.map(item => ({ label: item.title, href: subjectUrl(item.subjectId, 'materials') + '/' + item.id,
-        glyph: 'paperclip', detail: 'Material · ' + names.get(item.subjectId), keywords: [item.originalName, item.category, item.url].join(' ') })),
+        glyph: 'paperclip', detail: t('commands.detailMaterial', { subject: names.get(item.subjectId) }), keywords: [item.originalName, item.category, item.url].join(' ') })),
     ];
     const query = input.value.trim().toLowerCase();
     const words = query.split(/\s+/);

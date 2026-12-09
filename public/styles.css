@@ -1,8 +1,8 @@
 :root {
   color-scheme: light;
-  --font-sans: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
-  --font-serif: Georgia, "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --font-sans: Inter, "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", sans-serif;
+  --font-serif: "Noto Serif", Georgia, "Times New Roman", serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", ui-monospace, monospace;
   --font-body: var(--font-sans);
   --canvas: #fbfaf7;
   --surface: #fffefa;
@@ -2683,3 +2683,34 @@ body.has-mini-timer .toast { bottom: 88px; }
   font-size: 12px;
 }
 .toast-action-prominent:hover { background: var(--accent); filter: brightness(1.12); }
+
+/* Language Switcher (EN | VI) & Vietnamese diacritic safety */
+.lang-toggle-btn { width: 100%; justify-content: flex-start; gap: 9px; }
+.lang-pill-group {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--hover);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.lang-pill { color: var(--muted); padding: 0 2px; border-radius: 3px; }
+.lang-pill.is-active { color: var(--accent); font-weight: 760; }
+.lang-pill-sep { color: var(--strong-border); font-weight: 400; }
+@media (min-width: 901px) {
+  .sidebar-collapsed .lang-toggle-btn .lang-toggle-label,
+  .sidebar-collapsed .lang-toggle-btn .lang-pill-group { display: none; }
+}
+.badge, .button, .nav-link, .kanban-col-header h3 { line-height: 1.35; }
+.nav-link > span:not(.inbox-count):not(.lang-pill-group):not(.appearance-trigger-pill) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kanban-col-title { min-width: 0; }
+.kanban-col-title h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

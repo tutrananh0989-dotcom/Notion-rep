@@ -1,16 +1,17 @@
 import { request, softDelete } from './api.js';
 import { openEditor } from './forms.js';
+import { priorityLabel, t } from './i18n.js';
 import { capturedUrl } from './knowledge.js';
 import { action, empty, formatDay, html, icon, notify, notifyDeleted, option, priorities, sizeLabel, subjectUrl } from './ui.js';
 import { pageHeading } from './views.js';
 
 export function captureBar(showLink = false) {
-  return '<form id="quick-capture" class="quick-capture"><div class="capture-heading"><label for="capture-content">Quick Inbox</label>' +
-    (showLink ? '<a class="text-link" href="#/inbox">Open Inbox ' + icon('arrow-right') + '</a>' : '') + '</div>' +
+  return '<form id="quick-capture" class="quick-capture"><div class="capture-heading"><label for="capture-content">' + html(t('inbox.quickInbox')) + '</label>' +
+    (showLink ? '<a class="text-link" href="#/inbox">' + html(t('inbox.openInbox')) + ' ' + icon('arrow-right') + '</a>' : '') + '</div>' +
     '<div class="capture-controls"><input id="capture-content" name="content" maxlength="100000" ' +
-    'placeholder="Capture a thought, paste a URL, or drop a file"><label class="button capture-file" title="Choose a file">' +
-    icon('paperclip') + '<span>File</span><input class="sr-only" type="file" aria-label="Upload to Inbox"></label>' +
-    '<button class="button primary" type="submit">Capture</button></div></form>';
+    'placeholder="' + html(t('inbox.placeholder')) + '"><label class="button capture-file" title="' + html(t('inbox.chooseFile')) + '">' +
+    icon('paperclip') + '<span>' + html(t('inbox.fileBtn')) + '</span><input class="sr-only" type="file" aria-label="' + html(t('inbox.uploadAria')) + '"></label>' +
+    '<button class="button primary" type="submit">' + html(t('inbox.captureBtn')) + '</button></div></form>';
 }
 
 export function inboxPage(data) {
@@ -21,14 +22,14 @@ export function inboxPage(data) {
     const content = href ? '<a href="' + html(href) + '" target="_blank" rel="noopener noreferrer">' + title + '</a>' : title;
     return '<li class="inbox-row"><span class="material-icon tone-' + (file ? 'sage' : 'lavender') + '">' +
       icon(file ? 'file-text' : item.url ? 'link-2' : 'notebook-pen') + '</span><div class="inbox-copy"><p>' + content +
-      '</p><small>' + html([item.type === 'file' ? 'File · ' + sizeLabel(file.size) :
-        item.type === 'link' ? 'Link' : 'Note', formatDay(item.createdAt.slice(0, 10))].join(' · ')) + '</small></div>' +
-      '<div class="inbox-actions">' + action('Move to Subject', 'inbox-move', { id: item.id }) +
-      action('Delete', 'inbox-delete', { id: item.id, glyph: 'trash-2', style: 'danger-text' }) + '</div></li>';
+      '</p><small>' + html([item.type === 'file' ? t('inbox.typeFile') + ' · ' + sizeLabel(file.size) :
+        item.type === 'link' ? t('inbox.typeLink') : t('inbox.typeNote'), formatDay(item.createdAt.slice(0, 10))].join(' · ')) + '</small></div>' +
+      '<div class="inbox-actions">' + action(t('inbox.moveToSubject'), 'inbox-move', { id: item.id }) +
+      action(t('common.delete'), 'inbox-delete', { id: item.id, glyph: 'trash-2', style: 'danger-text' }) + '</div></li>';
   }).join('');
-  return pageHeading('Inbox', '', { art: '<span class="page-icon tone-sage">' + icon('inbox') + '</span>' }) +
+  return pageHeading(t('nav.inbox'), '', { art: '<span class="page-icon tone-sage">' + icon('inbox') + '</span>' }) +
     captureBar() + (entries ? '<ul class="inbox-list">' + entries + '</ul>' :
-      empty('inbox', 'Your Inbox is empty', 'Capture something here and file it when you’re ready.'));
+      empty('inbox', t('inbox.emptyTitle'), t('inbox.emptyDesc')));
 }
 
 export function createInbox({ getData, mutate, openSubjectForm, flushNotes }) {
@@ -46,7 +47,7 @@ export function createInbox({ getData, mutate, openSubjectForm, flushNotes }) {
     const body = file ? new FormData() : { content };
     if (file) body.set('file', file);
     try {
-      await mutate(() => request('/inbox', { method: 'POST', body }), file ? 'File captured in Inbox.' : 'Captured in Inbox.', () => {
+      await mutate(() => request('/inbox', { method: 'POST', body }), file ? t('toast.fileCapturedToInbox') : t('toast.capturedToInbox'), () => {
         const current = document.querySelector('#capture-content');
         if (content && current?.value === raw) current.value = '';
       });
@@ -97,29 +98,29 @@ export function createInbox({ getData, mutate, openSubjectForm, flushNotes }) {
       if (!data.subjects.length) return openSubjectForm();
       const file = item.type === 'file';
       const defaultType = file ? 'file' : item.type === 'link' ? 'link' : 'task';
-      const destinations = { task: 'Task', link: 'Saved Link', note: 'Append to Subject Notes', file: 'Subject File' };
+      const destinations = { task: t('inbox.destTask'), link: t('inbox.destLink'), note: t('inbox.destNote'), file: t('inbox.destFile') };
       const types = file ? ['file', 'task'] : ['task', 'link', 'note'];
       const title = (file ? item.fileMeta.originalName : item.content).replace(/\s+/g, ' ').slice(0, 160);
       openEditor({
-        title: 'Move to Subject', submit: 'Move item',
-        content: '<label class="field"><span>Subject</span><select name="subjectId" required autofocus>' +
+        title: t('inbox.moveToSubject'), submit: t('inbox.moveItem'),
+        content: '<label class="field"><span>' + html(t('form.subject')) + '</span><select name="subjectId" required autofocus>' +
           data.subjects.map(subject => option(subject.id, subject.name)).join('') + '</select></label>' +
-          '<label class="field"><span>Save as</span><select id="inbox-destination" name="type">' +
+          '<label class="field"><span>' + html(t('inbox.saveAs')) + '</span><select id="inbox-destination" name="type">' +
           types.map(type => option(type, destinations[type], defaultType)).join('') + '</select></label>' +
-          '<label class="field full-field" data-destination-fields="task link file"><span>Title</span>' +
+          '<label class="field full-field" data-destination-fields="task link file"><span>' + html(t('form.title')) + '</span>' +
           '<input name="title" required maxlength="160" value="' + html(title) + '"></label>' +
           (file ? '' : '<label class="field full-field" data-destination-fields="link"' + (defaultType === 'link' ? '' : ' hidden') +
-            '><span>Web URL</span><input name="url" type="url" required maxlength="2048" value="' +
+            '><span>' + html(t('form.webUrl')) + '</span><input name="url" type="url" required maxlength="2048" value="' +
             html(item.url || capturedUrl(item.content)) + '"' + (defaultType === 'link' ? '' : ' disabled') + '></label>') +
           '<label class="field" data-destination-fields="task"' + (defaultType === 'task' ? '' : ' hidden') +
-          '><span>Deadline (optional)</span><input type="date" name="deadline"' + (defaultType === 'task' ? '' : ' disabled') + '></label>' +
+          '><span>' + html(t('inbox.deadlineOptional')) + '</span><input type="date" name="deadline"' + (defaultType === 'task' ? '' : ' disabled') + '></label>' +
           '<label class="field" data-destination-fields="task"' + (defaultType === 'task' ? '' : ' hidden') +
-          '><span>Priority</span><select name="priority"' + (defaultType === 'task' ? '' : ' disabled') + '>' +
-          priorities.map(value => option(value, value, 'Medium')).join('') + '</select></label>',
+          '><span>' + html(t('form.priority')) + '</span><select name="priority"' + (defaultType === 'task' ? '' : ' disabled') + '>' +
+          priorities.map(value => option(value, priorityLabel(value), 'Medium')).join('') + '</select></label>',
         onSubmit: async form => {
           const body = Object.fromEntries(form);
           if (body.type === 'note') await flushNotes(body.subjectId);
-          await mutate(() => request('/inbox/' + id + '/move', { method: 'POST', body }), 'Moved to subject.');
+          await mutate(() => request('/inbox/' + id + '/move', { method: 'POST', body }), t('toast.movedToSubject'));
         },
         focusAfterClose: () => document.querySelector('#capture-content'),
       });

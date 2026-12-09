@@ -1,3 +1,5 @@
+import { getLanguage } from './i18n.js';
+
 export const methods = {
   pomodoro: { label: 'Pomodoro', focus: 25, break: 5, longBreak: 15 },
   '52-17': { label: '52 / 17', focus: 52, break: 17 },
@@ -31,7 +33,9 @@ export function youtubeId(value) {
 export function durationLabel(minutes) {
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return hours ? hours + 'h' + (rest ? ' ' + rest + 'm' : '') : rest + 'm';
+  const h = getLanguage() === 'vi' ? 'g' : 'h';
+  const m = getLanguage() === 'vi' ? 'p' : 'm';
+  return hours ? hours + h + (rest ? ' ' + rest + m : '') : rest + m;
 }
 
 export function studyDate(timestamp = Date.now()) {

@@ -1,4 +1,5 @@
 import { fallbackIcons } from './icons.js';
+import { getLocale, priorityLabel, statusLabel, t } from './i18n.js';
 import { isRecurring, recurrenceSummary } from './planner.js';
 
 export const statuses = ['Not Started', 'In Progress', 'Needs Review', 'Done'];
@@ -63,11 +64,12 @@ export const undoDurationMs = 8000;
 
 // Bottom toast shown after a soft delete; "Undo" restores the Trash entry in place.
 export function notifyDeleted(name, trashId) {
-  const text = String(name ?? '').replace(/\s+/g, ' ').trim() || 'item';
+  const text = String(name ?? '').replace(/\s+/g, ' ').trim() || t('common.item');
   const label = text.length > 60 ? text.slice(0, 59) + '…' : text;
-  if (!trashId) return notify('Deleted ' + label);
-  notify('Deleted ' + label, false, {
-    label: 'Undo', action: 'trash-undo', id: trashId, duration: undoDurationMs, prominent: true,
+  const msg = t('common.deletedToast', { name: label });
+  if (!trashId) return notify(msg);
+  notify(msg, false, {
+    label: t('common.undo'), action: 'trash-undo', id: trashId, duration: undoDurationMs, prominent: true,
   });
 }
 
@@ -112,12 +114,12 @@ export function formatDay(value) {
   if (!value) return '—';
   const date = new Date(value + 'T00:00:00');
   const year = date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric';
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year });
+  return date.toLocaleDateString(getLocale(), { month: 'short', day: 'numeric', year });
 }
 
 export function dueLabel(deadline) {
-  if (deadline === dateKey()) return 'Today';
-  if (deadline === dateKey(1)) return 'Tomorrow';
+  if (deadline === dateKey()) return t('common.today');
+  if (deadline === dateKey(1)) return t('common.tomorrow');
   return formatDay(deadline);
 }
 
@@ -128,18 +130,18 @@ export function sizeLabel(bytes) {
 }
 
 export function priorityBadge(priority) {
-  return '<span class="badge priority-' + html(priority.toLowerCase()) + '"><span class="badge-dot"></span>' + html(priority) + '</span>';
+  return '<span class="badge priority-' + html(priority.toLowerCase()) + '"><span class="badge-dot"></span>' + html(priorityLabel(priority)) + '</span>';
 }
 
 export function statusBadge(status) {
   const name = { 'Not Started': 'waiting', 'In Progress': 'progress', 'Needs Review': 'review', Done: 'done' }[status] || 'waiting';
-  return '<span class="badge task-' + html(name) + '"><span class="badge-dot"></span>' + html(status) + '</span>';
+  return '<span class="badge task-' + html(name) + '"><span class="badge-dot"></span>' + html(statusLabel(status)) + '</span>';
 }
 
 export function recurrenceBadge(task, compact = false) {
   if (!isRecurring(task)) return '';
   const summary = recurrenceSummary(task.recurrence);
-  const label = compact ? ({ daily: 'Daily', weekdays: 'Weekdays', weekly: 'Weekly' }[task.recurrence.frequency] || 'Repeats') : summary;
-  return '<span class="badge repeat-badge" title="Repeats: ' + html(summary) + '">' +
+  const label = compact ? (t('recurrence.' + task.recurrence.frequency) || t('recurrence.repeats')) : summary;
+  return '<span class="badge repeat-badge" title="' + html(t('recurrence.repeatsPrefix', { summary })) + '">' +
     icon('repeat') + '<span>' + html(label) + '</span></span>';
 }

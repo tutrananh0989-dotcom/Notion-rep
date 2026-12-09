@@ -1,15 +1,16 @@
 import { html } from './ui.js';
+import { t } from './i18n.js';
 import { knowledgeIndex } from './note-model.js';
 
-const commands = [
-  ['Heading 1', '# Heading', 'Heading'],
-  ['Heading 2', '## Heading', 'Heading'],
-  ['Callout Box', '> [!TIP]\n> Your tip', 'Your tip'],
-  ['Collapsible Toggle / Q&A Block', '<details>\n<summary>Question</summary>\n\nAnswer\n\n</details>', 'Question'],
-  ['Checklist', '- [ ] Task', 'Task'],
-  ['Markdown Table', '| Column | Value |\n| --- | --- |\n| Item | Detail |', 'Column'],
-  ['Code Block', '```js\n// Code\n```', '// Code'],
-  ['Math Formula Block', '$$\nx^2 + y^2 = z^2\n$$', 'x^2 + y^2 = z^2'],
+const commandDefs = [
+  ['notes.menuHeading1', '# Heading', 'Heading'],
+  ['notes.menuHeading2', '## Heading', 'Heading'],
+  ['notes.menuCallout', '> [!TIP]\n> Your tip', 'Your tip'],
+  ['notes.menuRecall', '<details>\n<summary>Question</summary>\n\nAnswer\n\n</details>', 'Question'],
+  ['notes.menuChecklist', '- [ ] Task', 'Task'],
+  ['notes.menuTable', '| Column | Value |\n| --- | --- |\n| Item | Detail |', 'Column'],
+  ['notes.menuCode', '```js\n// Code\n```', '// Code'],
+  ['notes.menuMath', '$$\nx^2 + y^2 = z^2\n$$', 'x^2 + y^2 = z^2'],
 ];
 const isEditor = el => el?.matches?.('#subject-notes, #split-notes, [data-subject-editor]');
 
@@ -72,8 +73,9 @@ export function setupNoteMenu(getData) {
         value: '[[' + index.reference(t) + ']]',
       }));
     } else {
-      options = commands.filter(([title]) => title.toLowerCase().includes(query)).map(([title, value, placeholder]) =>
-        ({ title, value, placeholder }));
+      options = commandDefs
+        .map(([key, value, placeholder]) => ({ title: t(key), value, placeholder }))
+        .filter(({ title }) => title.toLowerCase().includes(query));
     }
     if (!options.length) return close();
     editor = input;

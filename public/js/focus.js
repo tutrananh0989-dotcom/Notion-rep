@@ -3,28 +3,36 @@ import { ambientChannels, createAmbientMixer } from './focus-ambient.js';
 import { openEditor, quoteForm, studySubjects, studyTasks, videoForm } from './forms.js';
 import { createFocusPlayer } from './focus-player.js';
 import { createStudyTimer } from './focus-timer.js';
+import { getLanguage, getLocale, methodLabel, t } from './i18n.js';
 import { breakPrompts, durationLabel, methods } from './study.js';
 import { action, colors, html, icon, iconAction, option, refreshIcons } from './ui.js';
 import { pageHeading } from './views.js';
 
-const ratingLabels = ['Distracted', 'Scattered', 'Steady', 'Focused', 'Deep focus'];
-const timeFormat = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+const ambientChannelKey = { brownNoise: 'focus.brownNoise', rain: 'focus.rain', whiteNoise: 'focus.whiteNoise' };
+const fmtTime = ms => new Intl.DateTimeFormat(getLocale(), { hour: 'numeric', minute: '2-digit' }).format(ms);
+
+function ratingLabels() {
+  return getLanguage() === 'vi'
+    ? ['Xao nhãng', 'Phân tán', 'Ổn định', 'Tập trung', 'Tập trung sâu']
+    : ['Distracted', 'Scattered', 'Steady', 'Focused', 'Deep focus'];
+}
 
 function ambientPopoverMarkup() {
-  const sliders = ambientChannels.map(channel =>
-    '<div class="focus-ambient-row">' +
+  const sliders = ambientChannels.map(channel => {
+    const label = t(ambientChannelKey[channel.key] || channel.label);
+    return '<div class="focus-ambient-row">' +
       '<div class="focus-ambient-label">' +
         '<span class="focus-ambient-icon">' + icon(channel.icon) + '</span>' +
-        '<div><strong>' + html(channel.label) + '</strong><small>' + html(channel.hint) + '</small></div>' +
+        '<div><strong data-ambient-label="' + channel.key + '">' + html(label) + '</strong></div>' +
         '<span id="focus-ambient-val-' + channel.key + '" class="focus-ambient-val">0%</span>' +
       '</div>' +
       '<input id="focus-ambient-' + channel.key + '" class="focus-ambient-slider" type="range" min="0" max="100" step="1" value="0" ' +
-        'data-ambient-channel="' + channel.key + '" aria-label="' + html(channel.label) + ' volume">' +
-    '</div>'
-  ).join('');
-  return '<section id="focus-ambient-popover" class="focus-ambient-popover" aria-label="Ambient Sound Mixer" hidden>' +
+        'data-ambient-channel="' + channel.key + '" aria-label="' + html(label) + '">' +
+    '</div>';
+  }).join('');
+  return '<section id="focus-ambient-popover" class="focus-ambient-popover" aria-label="' + html(t('focus.ambientTitle')) + '" hidden>' +
     '<div class="focus-ambient-head">' +
-      '<div><h3>Ambient Mixer</h3><p id="focus-ambient-status" class="study-muted"></p></div>' +
+      '<div><h3 id="focus-ambient-heading">' + html(t('focus.ambientTitle')) + '</h3><p id="focus-ambient-status" class="study-muted"></p></div>' +
       '<button id="focus-ambient-mute" type="button" class="button focus-ambient-mute-btn" data-action="focus-ambient-mute" aria-pressed="false"></button>' +
     '</div>' +
     '<div class="focus-ambient-sliders">' + sliders + '</div>' +
@@ -35,80 +43,80 @@ function parkingDrawerMarkup() {
   return '<section id="focus-parking-drawer" class="study-panel focus-parking-drawer" aria-labelledby="focus-parking-heading" hidden>' +
     '<div class="focus-parking-head">' +
       '<div>' +
-        '<h2 id="focus-parking-heading">' + icon('sticky-note') + '<span>Distraction Parking Lot</span></h2>' +
-        '<p class="study-muted">Jot down stray thoughts or errands without breaking flow, then triage them on your break.</p>' +
+        '<h2 id="focus-parking-heading">' + icon('sticky-note') + '<span>' + html(t('focus.parkingLotTitle')) + '</span></h2>' +
+        '<p id="focus-parking-subtitle" class="study-muted">' + html(t('focus.parkingLotSubtitle')) + '</p>' +
       '</div>' +
-      '<button type="button" class="icon-button" data-action="focus-toggle-parking" aria-label="Collapse Parking Lot" title="Collapse Parking Lot">' +
+      '<button type="button" class="icon-button" data-action="focus-toggle-parking" aria-label="' + html(t('common.close')) + '" title="' + html(t('common.close')) + '">' +
         icon('x') + '</button>' +
     '</div>' +
     '<form id="focus-parking-form" class="focus-parking-form">' +
-      '<label for="focus-parking-input" class="sr-only">Park a distracting thought</label>' +
-      '<input id="focus-parking-input" name="text" type="text" maxlength="280" placeholder="Park a distracting thought or errand and press Enter…" autocomplete="off">' +
-      '<button type="submit" class="button primary">' + icon('plus') + '<span>Park</span></button>' +
+      '<label for="focus-parking-input" class="sr-only">' + html(t('focus.parkingLotTitle')) + '</label>' +
+      '<input id="focus-parking-input" name="text" type="text" maxlength="280" placeholder="' + html(t('focus.parkingLotPlaceholder')) + '" autocomplete="off">' +
+      '<button id="focus-parking-submit" type="submit" class="button primary">' + icon('plus') + '<span>' + html(t('focus.parkingLotAdd')) + '</span></button>' +
     '</form>' +
     '<div id="focus-parking-list"></div>' +
   '</section>';
 }
 
 function studioMarkup() {
-  return '<div id="focus-studio">' + pageHeading('Focus Studio', '', {
+  return '<div id="focus-studio">' + pageHeading(t('focus.title'), '', {
     art: '<span class="page-icon tone-sage">' + icon('timer') + '</span>',
     controls: '<div class="focus-header-controls">' +
       '<div class="focus-ambient-wrap">' +
         '<button id="focus-ambient-toggle" type="button" class="button" data-action="focus-toggle-ambient" aria-expanded="false" aria-controls="focus-ambient-popover">' +
-          icon('sliders-horizontal') + '<span>Ambient</span><span id="focus-ambient-dot" class="focus-active-dot" hidden></span></button>' +
+          icon('sliders-horizontal') + '<span id="focus-ambient-btn-label">' + html(t('focus.ambientTitle')) + '</span><span id="focus-ambient-dot" class="focus-active-dot" hidden></span></button>' +
         ambientPopoverMarkup() +
       '</div>' +
       '<button id="focus-parking-toggle" type="button" class="button" data-action="focus-toggle-parking" aria-expanded="false" aria-controls="focus-parking-drawer">' +
-        icon('sticky-note') + '<span>Parking Lot</span><span id="focus-parking-badge" class="focus-count-badge" hidden>0</span></button>' +
-      '<button id="focus-pip" type="button" class="button" data-action="focus-pip" aria-pressed="false" title="Pop out timer in a floating always-on-top window">' +
-        icon('picture-in-picture-2') + '<span>Pop Out (PiP)</span></button>' +
+        icon('sticky-note') + '<span id="focus-parking-btn-label">' + html(t('focus.parkingLotTitle')) + '</span><span id="focus-parking-badge" class="focus-count-badge" hidden>0</span></button>' +
+      '<button id="focus-pip" type="button" class="button" data-action="focus-pip" aria-pressed="false" title="PiP">' +
+        icon('picture-in-picture-2') + '<span>PiP</span></button>' +
       '<button id="focus-zen" type="button" class="button" data-action="focus-zen" aria-pressed="false">' +
-        icon('maximize') + '<span>Enter Zen Mode</span></button>' +
+        icon('maximize') + '<span>Zen</span></button>' +
     '</div>',
   }) +
     parkingDrawerMarkup() +
-    '<section class="focus-quote" aria-label="Motivational quote"><span class="focus-quote-icon">' + icon('quote') +
+    '<section class="focus-quote" aria-label="' + html(t('focus.quotesTitle')) + '"><span class="focus-quote-icon">' + icon('quote') +
     '</span><div id="focus-quote-text"></div><div class="focus-quote-actions">' +
-    action('Next quote', 'focus-next-quote', { glyph: 'arrow-right' }) +
-    iconAction('Manage quotes', 'focus-manage-quotes', 'pencil') + '</div></section>' +
+    action(t('focus.nextQuote'), 'focus-next-quote', { glyph: 'arrow-right' }) +
+    iconAction(t('focus.manageQuotes'), 'focus-manage-quotes', 'pencil') + '</div></section>' +
     '<div class="focus-grid"><section class="study-panel focus-timer" aria-labelledby="focus-timer-heading">' +
-    '<div class="study-panel-heading"><h2 id="focus-timer-heading">Study timer</h2><span id="focus-phase" class="badge"></span></div>' +
-    '<div class="focus-clock-face"><p id="focus-clock" role="timer" aria-label="Study timer"></p>' +
-    '<p id="focus-cycle"></p><progress id="focus-progress" max="100" aria-label="Phase progress"></progress></div>' +
+    '<div class="study-panel-heading"><h2 id="focus-timer-heading">' + html(t('focus.title')) + '</h2><span id="focus-phase" class="badge"></span></div>' +
+    '<div class="focus-clock-face"><p id="focus-clock" role="timer" aria-label="' + html(t('focus.title')) + '"></p>' +
+    '<p id="focus-cycle"></p><progress id="focus-progress" max="100" aria-label="' + html(t('focus.title')) + '"></progress></div>' +
     '<div id="focus-timer-actions" class="focus-timer-actions"></div>' +
-    '<aside id="focus-break-card" class="focus-break-card" aria-label="Break reset prompt" hidden></aside>' +
+    '<aside id="focus-break-card" class="focus-break-card" aria-label="' + html(t('focus.breakWellnessTitle')) + '" hidden></aside>' +
     '<div id="focus-setup" class="focus-setup"></div></section>' +
     '<section class="study-panel focus-media" aria-labelledby="focus-media-heading"><div class="study-panel-heading">' +
-    '<h2 id="focus-media-heading">Study playlist</h2>' + action('Add video', 'focus-video-add', { glyph: 'plus' }) +
+    '<h2 id="focus-media-heading">' + html(t('focus.playlistTitle')) + '</h2>' + action(t('focus.addVideo'), 'focus-video-add', { glyph: 'plus' }) +
     '</div><div class="focus-video-stage"><div id="focus-player-host"></div><div id="focus-video-placeholder"></div></div>' +
     '<div class="focus-video-meta"><div id="focus-playing"></div><div class="focus-sound">' +
-    '<button type="button" class="icon-button" id="focus-mute" data-action="focus-mute" aria-label="Mute video"></button>' +
-    '<input id="focus-volume" aria-label="Video volume" type="range" min="0" max="100" step="1"></div></div>' +
+    '<button type="button" class="icon-button" id="focus-mute" data-action="focus-mute" aria-label="' + html(t('focus.muteAll')) + '"></button>' +
+    '<input id="focus-volume" aria-label="Volume" type="range" min="0" max="100" step="1"></div></div>' +
     '<p id="focus-player-status" role="status" hidden></p>' +
-    '<div class="focus-queue-heading"><h3>Playlist</h3><label><input id="focus-loop" type="checkbox"> Loop playlist</label></div>' +
+    '<div class="focus-queue-heading"><h3 id="focus-queue-title">' + html(t('focus.playlistTitle')) + '</h3><label><input id="focus-loop" type="checkbox"> <span id="focus-loop-label">' + html(t('focus.loop')) + '</span></label></div>' +
     '<div id="focus-queue"></div></section></div></div>';
 }
 
 function studySetup(data, state) {
   const disabled = state.id ? ' disabled' : '';
-  const control = (id, label, options, extra = '') => '<label class="field"><span>' + label + '</span><select id="focus-' +
+  const control = (id, label, options, extra = '') => '<label class="field"><span>' + html(label) + '</span><select id="focus-' +
     id + '"' + disabled + extra + '>' + options + '</select></label>';
-  const custom = (field, label, minutes) => '<label class="field"><span>' + label + '</span><input id="focus-' + field +
+  const custom = (field, label, minutes) => '<label class="field"><span>' + html(label) + '</span><input id="focus-' + field +
     '" type="number" min="1" max="1440" step="1" required value="' + minutes + '"' + disabled + '></label>';
-  return control('method', 'Study method', Object.entries(methods).map(([id, method]) => option(id, method.label, state.method)).join('')) +
-    (state.method === 'custom' ? '<div class="focus-custom">' + custom('customFocus', 'Focus minutes', state.customFocus) +
-      custom('customBreak', 'Break minutes', state.customBreak) + '</div>' : '') +
-    control('subject', 'Subject', studySubjects(data.subjects, state.subjectId)) +
-    control('task', 'Task (optional)', studyTasks(data.tasks, state.subjectId, state.taskId),
+  return control('method', t('focus.methodLabel'), Object.keys(methods).map(id => option(id, methodLabel(id), state.method)).join('')) +
+    (state.method === 'custom' ? '<div class="focus-custom">' + custom('customFocus', t('focus.focusMin'), state.customFocus) +
+      custom('customBreak', t('focus.breakMin'), state.customBreak) + '</div>' : '') +
+    control('subject', t('focus.subjectLabel'), studySubjects(data.subjects, state.subjectId)) +
+    control('task', t('form.taskOptional'), studyTasks(data.tasks, state.subjectId, state.taskId),
       !state.subjectId && !disabled ? ' disabled' : '') +
-    (data.subjects.length ? '' : '<p class="study-muted">Create a subject to log study time.</p>');
+    (data.subjects.length ? '' : '<p class="study-muted">' + html(t('focus.chooseSubjectFirst')) + '</p>');
 }
 
 function formatParkedTime(iso) {
   const parsed = Date.parse(iso);
   if (Number.isNaN(parsed)) return '';
-  return timeFormat.format(parsed);
+  return fmtTime(parsed);
 }
 
 export function createFocusStudio({ main, getData, mutate, notify }) {
@@ -146,7 +154,7 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
   const timer = createStudyTimer({
     paint: renderTimer,
     onLog: (record, workspaceId) => mutate(() => request('/study-sessions', { method: 'POST', body: { ...record, workspaceId } }),
-      'Focus session complete. ' + record.durationMinutes + ' min logged.'),
+      t('focus.sessionLogged', { duration: durationLabel(record.durationMinutes) })),
     onComplete: openCheckinModal,
     notify,
   });
@@ -172,12 +180,12 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
   function renderCheckinRatings() {
     const container = checkinDialog?.querySelector('#focus-checkin-ratings');
     if (!container) return;
-    container.innerHTML = ratingLabels.map((label, index) => {
+    container.innerHTML = ratingLabels().map((label, index) => {
       const score = index + 1;
       const selected = checkinRating === score;
       return '<button type="button" class="focus-rating-btn' + (selected ? ' is-selected' : '') +
-        '" data-action="focus-checkin-rate" data-id="' + score + '" aria-pressed="' + selected + '" title="' + score + ' — ' + label + '">' +
-        '<strong>' + score + '</strong><span>' + label + '</span></button>';
+        '" data-action="focus-checkin-rate" data-id="' + score + '" aria-pressed="' + selected + '" title="' + score + ' — ' + html(label) + '">' +
+        '<strong>' + score + '</strong><span>' + html(label) + '</span></button>';
     }).join('');
   }
 
@@ -205,8 +213,7 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     const hintEl = checkinDialog.querySelector('#focus-checkin-parking-hint');
     if (hintEl) {
       if (parkedCount > 0) {
-        hintEl.textContent = parkedCount + ' parked ' + (parkedCount === 1 ? 'thought is' : 'thoughts are') +
-          ' waiting in your Parking Lot to review on your break.';
+        hintEl.textContent = t('focus.checkinParkingHint', { count: parkedCount });
         hintEl.hidden = false;
       } else {
         hintEl.hidden = true;
@@ -236,25 +243,28 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     if (!isBreak) return;
     const prompt = breakPrompts[breakTipIndex % breakPrompts.length];
     const parkedCount = unresolvedParkingItems().length;
-    const phaseLabel = phase === 'longBreak' ? 'Long break reset' : 'Short break reset';
+    const phaseLabel = phase === 'longBreak' ? t('focus.phaseLongBreak') : t('focus.phaseBreak');
+    const pCat = t('focus.prompt.' + prompt.id + '.cat');
+    const pTitle = t('focus.prompt.' + prompt.id + '.title');
+    const pDesc = t('focus.prompt.' + prompt.id + '.desc');
     replace(card,
       '<div class="focus-break-top">' +
         '<span class="focus-break-icon">' + icon(prompt.icon) + '</span>' +
         '<div class="focus-break-copy">' +
           '<div class="focus-break-meta">' +
             '<span class="badge tone-sage">' + html(phaseLabel) + '</span>' +
-            '<span class="study-muted">' + html(prompt.category) + '</span>' +
+            '<span class="study-muted">' + html(pCat) + '</span>' +
           '</div>' +
-          '<h3>' + html(prompt.title) + '</h3>' +
-          '<p>' + html(prompt.description) + '</p>' +
+          '<h3>' + html(pTitle) + '</h3>' +
+          '<p>' + html(pDesc) + '</p>' +
         '</div>' +
       '</div>' +
       '<div class="focus-break-actions">' +
         (parkedCount > 0
           ? '<button type="button" class="button" data-action="focus-open-parking">' + icon('sticky-note') +
-            '<span>Review ' + parkedCount + ' parked</span></button>'
+            '<span>' + html(t('focus.parkingLotTitle')) + ' (' + parkedCount + ')</span></button>'
           : '') +
-        action('Next Tip', 'focus-next-break-tip', { glyph: 'arrow-right' }) +
+        action(t('focus.anotherPrompt'), 'focus-next-break-tip', { glyph: 'arrow-right' }) +
       '</div>'
     );
   }
@@ -282,19 +292,13 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     }
 
     const showUnmute = ambient.muted || ambient.standby;
-    const muteLabel = ambient.standby ? 'Play mix' : (ambient.muted ? 'Unmute' : 'Mute');
+    const muteLabel = ambient.standby ? t('focus.start') : (ambient.muted ? t('focus.unmuteAll') : t('focus.muteAll'));
     muteBtn.setAttribute('aria-pressed', String(ambient.muted));
-    muteBtn.setAttribute('aria-label', ambient.standby ? 'Play saved ambient mix' : (ambient.muted ? 'Unmute ambient sound' : 'Mute ambient sound'));
-    replace(muteBtn, icon(showUnmute ? 'volume-x' : 'volume-2') + '<span>' + muteLabel + '</span>');
+    muteBtn.setAttribute('aria-label', muteLabel);
+    replace(muteBtn, icon(showUnmute ? 'volume-x' : 'volume-2') + '<span>' + html(muteLabel) + '</span>');
 
     if (statusEl) {
-      statusEl.textContent = ambient.standby
-        ? 'Saved mix ready · Click Play mix to resume'
-        : ambient.muted
-          ? 'Muted · Independent of YouTube audio'
-          : ambient.playing
-            ? 'Playing via Web Audio · Independent of video'
-            : 'Independent of YouTube study player';
+      statusEl.textContent = t('focus.ambientTitle');
     }
   }
 
@@ -328,28 +332,28 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
             (item.createdAt ? '<small>' + html(formatParkedTime(item.createdAt)) + '</small>' : '') +
           '</div>' +
           '<div class="focus-parking-actions">' +
-            '<button type="button" class="button focus-parking-inbox-btn" data-action="focus-parking-inbox" data-id="' + html(item.id) + '" title="Move to Quick Inbox">' +
-              icon('inbox') + '<span>Send to Inbox</span></button>' +
-            iconAction('Mark done', 'focus-parking-resolve', 'check', item.id) +
-            iconAction('Dismiss thought', 'focus-parking-delete', 'trash-2', item.id) +
+            '<button type="button" class="button focus-parking-inbox-btn" data-action="focus-parking-inbox" data-id="' + html(item.id) + '" title="' + html(t('focus.parkingSendInbox')) + '">' +
+              icon('inbox') + '<span>' + html(t('focus.parkingSendInbox')) + '</span></button>' +
+            iconAction(t('focus.parkingArchive'), 'focus-parking-resolve', 'check', item.id) +
+            iconAction(t('focus.parkingDismiss'), 'focus-parking-delete', 'trash-2', item.id) +
           '</div>' +
         '</li>'
       ).join('') + '</ul>'
-      : '<p class="study-muted focus-parking-empty">No parked thoughts right now. Your mind is clear.</p>';
+      : '<p class="study-muted focus-parking-empty">' + html(t('focus.parkingLotEmpty')) + '</p>';
 
     const archivedMarkup = resolvedItems.length
-      ? '<details class="focus-parking-archived"><summary><span>Done / Archived (' + resolvedItems.length + ')</span></summary>' +
+      ? '<details class="focus-parking-archived"><summary><span>' + html(t('focus.parkingArchivedCount', { count: resolvedItems.length })) + '</span></summary>' +
           '<ul class="focus-parking-items is-archived">' + resolvedItems.map(item =>
           '<li class="focus-parking-item is-resolved">' +
             '<div class="focus-parking-text"><span>' + html(item.text) + '</span></div>' +
             '<div class="focus-parking-actions">' +
-              iconAction('Restore thought', 'focus-parking-unresolve', 'rotate-ccw', item.id) +
-              iconAction('Delete permanently', 'focus-parking-delete', 'trash-2', item.id) +
+              iconAction(t('common.restore'), 'focus-parking-unresolve', 'rotate-ccw', item.id) +
+              iconAction(t('focus.parkingDeletePerm'), 'focus-parking-delete', 'trash-2', item.id) +
             '</div>' +
           '</li>'
         ).join('') + '</ul>' +
         '<div class="focus-parking-archived-footer">' +
-          '<button type="button" class="text-link focus-parking-clear" data-action="focus-parking-clear-resolved">Clear archived</button>' +
+          '<button type="button" class="text-link focus-parking-clear" data-action="focus-parking-clear-resolved">' + html(t('focus.parkingClearArchived')) + '</button>' +
         '</div></details>'
       : '';
 
@@ -357,8 +361,8 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
   }
 
   function phaseDisplay(state, reading) {
-    if (reading?.countingUp) return 'Stopwatch';
-    return { focus: 'Focus', break: 'Break', longBreak: 'Long break' }[state.phase] || 'Focus';
+    if (reading?.countingUp) return t('focus.phaseStopwatch');
+    return { focus: t('focus.phaseFocus'), break: t('focus.phaseBreak'), longBreak: t('focus.phaseLongBreak') }[state.phase] || t('focus.phaseFocus');
   }
 
   function linkedTargetInfo(state) {
@@ -430,16 +434,23 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
 
     const playBtn = miniTimerEl.querySelector('#mini-timer-toggle');
     if (playBtn) {
-      const label = reading.running ? 'Pause timer' : 'Resume timer';
+      const label = reading.running ? t('focus.pause') : t('focus.resume');
       playBtn.setAttribute('aria-label', label);
       playBtn.title = label;
       replace(playBtn, icon(reading.running ? 'pause' : 'play'));
     }
 
+    const retBtn = miniTimerEl.querySelector('#mini-timer-return');
+    if (retBtn) {
+      retBtn.title = t('focus.miniReturn');
+      const span = retBtn.querySelector('span');
+      if (span) span.textContent = t('focus.phaseFocus');
+    }
+
     const ambBtn = miniTimerEl.querySelector('#mini-timer-ambient');
     if (ambBtn) {
       const mutedOrOff = !ambient.playing;
-      const ambLabel = ambient.playing ? 'Mute ambient sound' : (ambient.hasSavedMix ? 'Play ambient mix' : 'Ambient mixer off');
+      const ambLabel = ambient.playing ? t('focus.muteAll') : t('focus.unmuteAll');
       ambBtn.classList.toggle('is-ambient-on', ambient.playing);
       ambBtn.setAttribute('aria-pressed', String(ambient.playing));
       ambBtn.setAttribute('aria-label', ambLabel);
@@ -553,14 +564,14 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     }
     const toggleBtn = doc.getElementById('pip-toggle');
     if (toggleBtn) {
-      const nextText = reading.running ? 'Pause' : (reading.engaged ? 'Resume' : 'Start');
+      const nextText = reading.running ? t('focus.pause') : (reading.engaged ? t('focus.resume') : t('focus.start'));
       if (toggleBtn.textContent !== nextText) toggleBtn.textContent = nextText;
     }
     const ambBtn = doc.getElementById('pip-ambient');
     if (ambBtn) {
       ambBtn.hidden = !ambient.hasSavedMix && !ambient.playing;
       ambBtn.classList.toggle('active', ambient.playing);
-      const ambText = ambient.playing ? 'Mute' : 'Ambient';
+      const ambText = ambient.playing ? t('focus.muteAll') : t('focus.ambientTitle');
       if (ambBtn.textContent !== ambText) ambBtn.textContent = ambText;
     }
   }
@@ -636,7 +647,7 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
 
   function renderTimer(state, reading) {
     lastReading = reading;
-    const tabTitle = reading.running ? reading.clock + ' • ' + (state.phase === 'focus' ? 'Focus' : 'Break') : title;
+    const tabTitle = reading.running ? reading.clock + ' • ' + (state.phase === 'focus' ? t('focus.phaseFocus') : t('focus.phaseBreak')) : title;
     if (document.title !== tabTitle) document.title = tabTitle;
     renderMiniTimer(state, reading);
     renderPipWindow(state, reading);
@@ -655,20 +666,20 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     if (clock.textContent !== reading.clock) clock.textContent = reading.clock;
     const cycle = root.querySelector('#focus-cycle');
     const cycleLabel = state.method === 'pomodoro' ?
-      'Cycle ' + (state.phase === 'focus' ? state.cycles + 1 : state.cycles || (state.phase === 'longBreak' ? 4 : 1)) + ' of 4' :
-      (reading.countingUp ? 'Elapsed time' : 'Time remaining');
+      (state.phase === 'focus' ? state.cycles + 1 : state.cycles || (state.phase === 'longBreak' ? 4 : 1)) + ' / 4' :
+      phase;
     if (cycle.textContent !== cycleLabel) cycle.textContent = cycleLabel;
     const progress = root.querySelector('#focus-progress');
     progress.hidden = reading.countingUp;
     progress.value = reading.progress;
-    const primary = reading.running ? ['Pause', 'pause', 'pause'] : [reading.engaged ? 'Resume' : 'Start', 'start', 'play'];
+    const primary = reading.running ? [t('focus.pause'), 'pause', 'pause'] : [reading.engaged ? t('focus.resume') : t('focus.start'), 'start', 'play'];
     const primaryButton = '<button id="focus-primary" type="button" class="button primary" data-action="focus-timer" data-id="' +
-      primary[1] + '">' + icon(primary[2]) + '<span>' + primary[0] + '</span></button>';
+      primary[1] + '">' + icon(primary[2]) + '<span>' + html(primary[0]) + '</span></button>';
     const secondary = reading.countingUp ?
-      (reading.engaged ? action('Finish', 'focus-timer', { id: 'finish', glyph: 'check' }) : '') :
-      action('Skip phase', 'focus-timer', { id: 'skip', glyph: 'skip-forward' });
+      (reading.engaged ? action(t('focus.finishAndLog'), 'focus-timer', { id: 'finish', glyph: 'check' }) : '') :
+      action(t('focus.skipBreak'), 'focus-timer', { id: 'skip', glyph: 'skip-forward' });
     replace(root.querySelector('#focus-timer-actions'), primaryButton +
-      action('Reset', 'focus-timer', { id: 'reset', glyph: 'refresh-cw' }) + secondary);
+      action(t('focus.reset'), 'focus-timer', { id: 'reset', glyph: 'refresh-cw' }) + secondary);
     renderBreakCard(state.phase);
     const key = [state.method, state.customFocus, state.customBreak, state.subjectId, state.taskId, state.id].join('/');
     if (key !== setupKey) {
@@ -685,16 +696,16 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     placeholder.hidden = player.hasFrame;
     replace(placeholder, selected ?
       '<span class="focus-play-disc">' + icon('play') + '</span>' +
-      action('Play video', 'focus-video-play', { style: 'focus-play-button' }) :
-      '<span class="focus-play-disc">' + icon('video') + '</span><p>Add a YouTube video to your playlist.</p>');
+      action(t('focus.start'), 'focus-video-play', { style: 'focus-play-button' }) :
+      '<span class="focus-play-disc">' + icon('video') + '</span><p>' + html(t('focus.addVideo')) + '</p>');
     replace(root.querySelector('#focus-playing'), selected ?
-      '<strong>' + html(selected.title) + '</strong><a href="' + html(selected.url) + '" target="_blank" rel="noopener noreferrer">Open on YouTube ' +
+      '<strong>' + html(selected.title) + '</strong><a href="' + html(selected.url) + '" target="_blank" rel="noopener noreferrer">YouTube ' +
       icon('external-link') + '</a>' : '');
     const record = root.querySelector('#focus-player-status');
     record.hidden = !player.status;
     record.textContent = player.status;
     const mute = root.querySelector('#focus-mute');
-    mute.setAttribute('aria-label', settings.muted ? 'Unmute video' : 'Mute video');
+    mute.setAttribute('aria-label', settings.muted ? t('focus.unmuteAll') : t('focus.muteAll'));
     mute.setAttribute('aria-pressed', String(settings.muted));
     mute.title = mute.getAttribute('aria-label');
     replace(mute, icon(settings.muted ? 'volume-x' : 'volume-2'));
@@ -708,11 +719,11 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
         return '<li><button type="button" class="focus-video-choice" data-action="focus-video-play" data-id="' + html(item.id) +
           '"' + (active ? ' aria-current="true"' : '') + '>' + icon('play') + '<span>' + html(item.title) + '</span></button>' +
           '<div class="focus-item-actions">' +
-          (index ? iconAction('Move up ' + item.title, 'focus-video-up', 'chevron-up', item.id) : '') +
-          (index < list.length - 1 ? iconAction('Move down ' + item.title, 'focus-video-down', 'chevron-down', item.id) : '') +
-          iconAction('Edit ' + item.title, 'focus-video-edit', 'pencil', item.id) +
-          iconAction('Remove ' + item.title, 'focus-video-delete', 'trash-2', item.id) + '</div></li>';
-      }).join('') + '</ol>' : '<p class="study-muted">Your playlist is empty.</p>');
+          (index ? iconAction(t('roadmap.moveUp'), 'focus-video-up', 'chevron-up', item.id) : '') +
+          (index < list.length - 1 ? iconAction(t('roadmap.moveDown'), 'focus-video-down', 'chevron-down', item.id) : '') +
+          iconAction(t('focus.editVideo'), 'focus-video-edit', 'pencil', item.id) +
+          iconAction(t('focus.removeVideo', { title: item.title }), 'focus-video-delete', 'trash-2', item.id) + '</div></li>';
+      }).join('') + '</ol>' : '<p class="study-muted">' + html(t('focus.addVideo')) + '</p>');
   }
 
   function renderQuotes() {
@@ -720,17 +731,17 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     const quote = quotes.find(item => item.id === quoteId) || quotes[0];
     quoteId = quote?.id;
     replace(root.querySelector('#focus-quote-text'), quote ? '<blockquote>' + html(quote.text) + '</blockquote>' +
-      (quote.author ? '<p>' + html(quote.author) + '</p>' : '') : '<p>Add a quote to display here.</p>');
+      (quote.author ? '<p>' + html(quote.author) + '</p>' : '') : '<p>' + html(t('focus.addQuote')) + '</p>');
     root.querySelector('[data-action="focus-next-quote"]').disabled = quotes.length < 2;
     if (quotesDialog.open) replace(quotesDialog.querySelector('#focus-quote-list'), quotes.length ?
       '<ul class="focus-quote-list">' + quotes.map(item => '<li><div><p>' + html(item.text) + '</p>' +
         (item.author ? '<small>' + html(item.author) + '</small>' : '') + '</div><div class="focus-item-actions">' +
-        iconAction('Edit quote', 'focus-quote-edit', 'pencil', item.id) +
-        iconAction('Delete quote', 'focus-quote-delete', 'trash-2', item.id) + '</div></li>').join('') + '</ul>' :
-      '<p class="study-muted">No personal quotes yet.</p>');
+        iconAction(t('focus.editQuote'), 'focus-quote-edit', 'pencil', item.id) +
+        iconAction(t('focus.deleteQuote'), 'focus-quote-delete', 'trash-2', item.id) + '</div></li>').join('') + '</ul>' :
+      '<p class="study-muted">' + html(t('focus.addQuote')) + '</p>');
   }
 
-  function patch(path, method, body, message = 'Playback settings saved.') {
+  function patch(path, method, body, message = t('toast.settingsSaved')) {
     return mutate(() => request('/focus' + path, { method, body }), message);
   }
 
@@ -738,12 +749,12 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     const isQuote = collection === 'quotes';
     const label = isQuote ? 'quote' : 'video';
     openEditor({
-      title: (item ? 'Edit ' : 'Add ') + label,
-      submit: item ? 'Save changes' : 'Add ' + label,
+      title: isQuote ? (item ? t('focus.editQuote') : t('focus.addQuote')) : (item ? t('focus.editVideo') : t('focus.addVideo')),
+      submit: item ? t('common.saveChanges') : (isQuote ? t('focus.addQuote') : t('focus.addVideo')),
       content: isQuote ? quoteForm(item) : videoForm(item),
       focusAfterClose: () => (isQuote ? quotesDialog : root)?.querySelector('[data-action="focus-' + label + '-add"]'),
       onSubmit: form => patch('/' + collection + (item ? '/' + item.id : ''), item ? 'PATCH' : 'POST',
-        Object.fromEntries(form), item ? 'Changes saved.' : isQuote ? 'Quote added.' : 'Video added.'),
+        Object.fromEntries(form), isQuote ? (item ? t('focus.quoteSaved') : t('focus.quoteAdded')) : (item ? t('focus.videoSaved') : t('focus.videoAdded'))),
     });
   }
 
@@ -753,10 +764,10 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     const item = getData().focus[collection].find(record => record.id === id);
     if (!item) return;
     openEditor({
-      title: 'Remove ' + label + '?', danger: true, submit: 'Remove ' + label,
+      title: isQuote ? t('focus.deleteQuote') : t('common.remove'), danger: true, submit: t('common.remove'),
       content: '<p class="dialog-note full-field">' + html(item.text || item.title) + '</p>',
       focusAfterClose: () => (isQuote ? quotesDialog : root)?.querySelector('[data-action="focus-' + label + '-add"]'),
-      onSubmit: () => patch('/' + collection + '/' + id, 'DELETE', undefined, isQuote ? 'Quote removed.' : 'Video removed.'),
+      onSubmit: () => patch('/' + collection + '/' + id, 'DELETE', undefined, isQuote ? t('focus.quoteRemoved') : t('focus.videoRemoved')),
     });
   }
 
@@ -790,7 +801,7 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     const submitBtn = form.querySelector('button[type="submit"]');
     if (submitBtn) submitBtn.disabled = true;
     try {
-      await mutate(() => request('/parking-lot', { method: 'POST', body: { text } }), 'Thought parked.', () => {
+      await mutate(() => request('/parking-lot', { method: 'POST', body: { text } }), t('focus.thoughtParked'), () => {
         input.value = '';
         delete form.dataset.dirty;
       });
@@ -821,12 +832,12 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     try {
       const updatedPending = timer.annotatePending(sessionId, { summary, focusRating });
       if (updatedPending) {
-        notify('Session check-in saved.');
+        notify(t('focus.checkinSaved'));
       } else {
         await mutate(() => request('/study-sessions/' + sessionId, {
           method: 'PATCH',
           body: { summary, focusRating },
-        }), 'Session check-in saved.');
+        }), t('focus.checkinSaved'));
       }
       checkinSaving = false;
       closeCheckinModal();
@@ -929,6 +940,30 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
         main.innerHTML = studioMarkup();
         root = main.querySelector('#focus-studio');
         player.attach(root.querySelector('#focus-player-host'));
+      } else {
+        // Sync static Focus Studio labels in-place on language switch without disturbing timer or audio.
+        const set = (sel, key) => { const el = root.querySelector(sel); if (el) el.textContent = t(key); };
+        set('.page-heading h1', 'focus.title');
+        set('#focus-ambient-btn-label', 'focus.ambientTitle');
+        set('#focus-ambient-heading', 'focus.ambientTitle');
+        set('#focus-parking-btn-label', 'focus.parkingLotTitle');
+        set('#focus-parking-heading span', 'focus.parkingLotTitle');
+        set('#focus-parking-subtitle', 'focus.parkingLotSubtitle');
+        set('#focus-parking-submit span', 'focus.parkingLotAdd');
+        set('#focus-timer-heading', 'focus.title');
+        set('#focus-media-heading', 'focus.playlistTitle');
+        set('#focus-queue-title', 'focus.playlistTitle');
+        set('#focus-loop-label', 'focus.loop');
+        const pInput = root.querySelector('#focus-parking-input');
+        if (pInput) pInput.placeholder = t('focus.parkingLotPlaceholder');
+        const nextQuoteBtn = root.querySelector('[data-action="focus-next-quote"] span');
+        if (nextQuoteBtn) nextQuoteBtn.textContent = t('focus.nextQuote');
+        const addVideoBtn = root.querySelector('[data-action="focus-video-add"] span');
+        if (addVideoBtn) addVideoBtn.textContent = t('focus.addVideo');
+        for (const [k, key] of Object.entries(ambientChannelKey)) {
+          const el = root.querySelector('[data-ambient-label="' + k + '"]');
+          if (el) el.textContent = t(key);
+        }
       }
       const data = getData();
       const { state } = timer;
@@ -1019,11 +1054,11 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
         renderParkingLot();
         root?.querySelector('#focus-parking-input')?.focus();
       },
-      'focus-parking-inbox': id => mutate(() => request('/parking-lot/' + id + '/send-to-inbox', { method: 'POST' }), 'Moved to Quick Inbox.'),
-      'focus-parking-resolve': id => mutate(() => request('/parking-lot/' + id, { method: 'PATCH', body: { resolved: true } }), 'Marked thought done.'),
-      'focus-parking-unresolve': id => mutate(() => request('/parking-lot/' + id, { method: 'PATCH', body: { resolved: false } }), 'Restored parked thought.'),
-      'focus-parking-delete': id => mutate(() => request('/parking-lot/' + id, { method: 'DELETE' }), 'Thought dismissed.'),
-      'focus-parking-clear-resolved': () => mutate(() => request('/parking-lot?resolved=true', { method: 'DELETE' }), 'Archived thoughts cleared.'),
+      'focus-parking-inbox': id => mutate(() => request('/parking-lot/' + id + '/send-to-inbox', { method: 'POST' }), t('focus.thoughtSentToInbox')),
+      'focus-parking-resolve': id => mutate(() => request('/parking-lot/' + id, { method: 'PATCH', body: { resolved: true } }), t('focus.parkingArchive')),
+      'focus-parking-unresolve': id => mutate(() => request('/parking-lot/' + id, { method: 'PATCH', body: { resolved: false } }), t('common.restore')),
+      'focus-parking-delete': id => mutate(() => request('/parking-lot/' + id, { method: 'DELETE' }), t('focus.thoughtDismissed')),
+      'focus-parking-clear-resolved': () => mutate(() => request('/parking-lot?resolved=true', { method: 'DELETE' }), t('focus.archivedCleared')),
       'focus-next-break-tip': () => {
         breakTipIndex = (breakTipIndex + 1) % breakPrompts.length;
         renderBreakCard(timer.state.phase);

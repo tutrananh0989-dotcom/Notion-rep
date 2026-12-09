@@ -1,3 +1,4 @@
+import { readingStatusLabel, t } from './i18n.js';
 import { maxTagLength, readingStatuses } from './knowledge.js';
 import { html, icon, subjectMark, subjectUrl } from './ui.js';
 
@@ -26,18 +27,19 @@ export function tagEditor(item, collection, suffix = '') {
   const key = collection + '-' + item.id + suffix;
   return '<form class="tag-editor" data-tags-for="' + html(item.id) + '" data-collection="' + collection + '">' +
     item.tags.map(tag => '<span class="tag-chip"><a href="' + tagUrl(tag) + '">#' + html(tag) + '</a>' +
-      '<button type="button" data-action="remove-tag" data-id="' + html(tag) + '" aria-label="Remove tag #' +
-      html(tag) + '" title="Remove tag">' + icon('x') + '</button></span>').join('') +
+      '<button type="button" data-action="remove-tag" data-id="' + html(tag) + '" aria-label="' + html(t('tags.removeTag', { tag })) +
+      '" title="' + html(t('tags.removeTag', { tag })) + '">' + icon('x') + '</button></span>').join('') +
     '<div class="tag-input"><input id="tag-' + html(key) + '" name="tag" list="workspace-tags" autocomplete="off" ' +
-    'aria-label="Add tag to ' + html(item.title) + '" placeholder="Add tag…" maxlength="' + (maxTagLength + 1) + '" required>' +
-    '<button type="submit" class="icon-button" aria-label="Add tag" title="Add tag">' + icon('plus') + '</button></div></form>';
+    'aria-label="' + html(t('tags.addTagLabel')) + '" placeholder="' + html(t('tags.addTagPlaceholder')) + '" maxlength="' + (maxTagLength + 1) + '" required>' +
+    '<button type="submit" class="icon-button" aria-label="' + html(t('tags.addTagLabel')) + '" title="' + html(t('tags.addTagLabel')) + '">' + icon('plus') + '</button></div></form>';
 }
 
 export function readingBadge(item) {
   const index = readingStatuses.indexOf(item.readingStatus);
+  const label = readingStatusLabel(item.readingStatus);
   return '<button type="button" class="badge reading-status reading-' + index + '" data-action="cycle-reading" data-id="' +
-    html(item.id) + '" title="Change to ' + readingStatuses[(index + 1) % readingStatuses.length] +
-    '"><span class="badge-dot"></span>' + html(item.readingStatus) + '</button>';
+    html(item.id) + '" title="' + html(t('subject.cycleReadingStatus', { status: label })) +
+    '"><span class="badge-dot"></span>' + html(label) + '</button>';
 }
 
 export function parentSubject(subject) {

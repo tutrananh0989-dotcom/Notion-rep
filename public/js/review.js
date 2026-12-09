@@ -1,5 +1,6 @@
 import { request } from './api.js';
 import { openEditor, reviewItemForm } from './forms.js';
+import { reviewRefTypeLabel, t } from './i18n.js';
 import { materialUrl } from './knowledge-ui.js';
 import {
   daysBetween, intervalForStage, isoWeekKey, isoWeekRange,
@@ -9,11 +10,11 @@ import { studyDate } from './study.js';
 import { action, empty, formatDay, html, icon, iconAction, subjectMark, subjectUrl } from './ui.js';
 import { pageHeading } from './views.js';
 
-const sourceLabels = {
-  note: ['Note', 'notebook-pen'],
-  link: ['Link', 'link-2'],
-  file: ['File', 'file-text'],
-  custom: ['Topic', 'sparkles'],
+const sourceIcons = {
+  note: 'notebook-pen',
+  link: 'link-2',
+  file: 'file-text',
+  custom: 'sparkles',
 };
 
 export function dueReviewCount(data, today = studyDate()) {
@@ -36,28 +37,29 @@ export function reviewSourceUrl(item, resources = []) {
 
 function stageLadder(stage) {
   const pips = reviewIntervals.map((days, index) =>
-    '<span class="review-pip' + (index <= stage ? ' is-filled' : '') + '" title="Stage ' + index + ' (+' + days + 'd)"></span>'
+    '<span class="review-pip' + (index <= stage ? ' is-filled' : '') + '" title="' + html(t('review.stage', { stage: index }) + ' (+' + days + 'd)') + '"></span>'
   ).join('');
-  return '<span class="review-stage" title="Stage ' + stage + ' of ' + maxReviewStage + ' (+' + intervalForStage(stage) + 'd interval)">' +
+  return '<span class="review-stage" title="' + html(t('review.stage', { stage }) + ' (+' + intervalForStage(stage) + 'd)') + '">' +
     '<span class="review-pips" aria-hidden="true">' + pips + '</span>' +
-    '<span>Stage ' + stage + '</span></span>';
+    '<span>' + html(t('review.stage', { stage })) + '</span></span>';
 }
 
 function dueBadge(nextReviewDate, today) {
   const diff = daysBetween(today, nextReviewDate);
   if (diff < 0) {
     const late = Math.abs(diff);
-    return '<span class="badge priority-high">' + late + (late === 1 ? ' day overdue' : ' days overdue') + '</span>';
+    return '<span class="badge priority-high">' + html(t('review.overdueDays', { days: late })) + '</span>';
   }
-  if (diff === 0) return '<span class="badge priority-medium">Due today</span>';
-  if (diff === 1) return '<span class="badge">Tomorrow</span>';
-  return '<span class="badge">In ' + diff + ' days · ' + html(formatDay(nextReviewDate)) + '</span>';
+  if (diff === 0) return '<span class="badge priority-medium">' + html(t('tasks.dueToday')) + '</span>';
+  if (diff === 1) return '<span class="badge">' + html(t('common.tomorrow')) + '</span>';
+  return '<span class="badge">' + html(t('review.dueInDays', { days: diff })) + ' · ' + html(formatDay(nextReviewDate)) + '</span>';
 }
 
 function reviewCard(item, subjects, resources, today, isDue) {
   const subject = subjects.get(item.subjectId);
   const href = reviewSourceUrl(item, resources);
-  const [typeLabel, typeIcon] = sourceLabels[item.refType] ?? sourceLabels.custom;
+  const typeLabel = reviewRefTypeLabel(item.refType ?? 'custom');
+  const typeIcon = sourceIcons[item.refType] ?? sourceIcons.custom;
   const nextGoodStage = Math.min(item.stage + 1, maxReviewStage);
   const nextGoodDays = intervalForStage(nextGoodStage);
   const historyCount = item.history?.length ?? 0;
@@ -71,21 +73,21 @@ function reviewCard(item, subjects, resources, today, isDue) {
           dueBadge(item.nextReviewDate, today) +
         '</div>' +
         '<div class="review-card-meta">' +
-          (subject ? '<a class="review-subject-link" href="' + subjectUrl(subject.id) + '">' + html(subject.name) + '</a>' : '<span>Subject</span>') +
-          '<span class="review-type-pill">' + icon(typeIcon) + '<span>' + typeLabel + '</span></span>' +
+          (subject ? '<a class="review-subject-link" href="' + subjectUrl(subject.id) + '">' + html(subject.name) + '</a>' : '<span>' + html(t('common.subject')) + '</span>') +
+          '<span class="review-type-pill">' + icon(typeIcon) + '<span>' + html(typeLabel) + '</span></span>' +
           stageLadder(item.stage) +
-          (historyCount ? '<span class="study-muted">' + historyCount + (historyCount === 1 ? ' review' : ' reviews') + '</span>' : '') +
+          (historyCount ? '<span class="study-muted">' + html(t('review.reviewsCount', { count: historyCount })) + '</span>' : '') +
         '</div>' +
       '</div>' +
     '</div>' +
     '<div class="review-card-actions">' +
       (isDue
         ? '<button type="button" class="button primary" data-action="review-grade-good" data-id="' + html(item.id) + '">' +
-            icon('check') + '<span>Remembered (+' + nextGoodDays + 'd)</span></button>' +
+            icon('check') + '<span>' + html(t('review.gradeGood')) + ' (+' + nextGoodDays + 'd)</span></button>' +
           '<button type="button" class="button" data-action="review-grade-again" data-id="' + html(item.id) + '">' +
-            icon('rotate-ccw') + '<span>Review Again (+1d)</span></button>'
+            icon('rotate-ccw') + '<span>' + html(t('review.gradeAgain')) + ' (+1d)</span></button>'
         : '') +
-      iconAction('Remove from queue', 'delete-review-item', 'trash-2', item.id) +
+      iconAction(t('review.removeFromQueue'), 'delete-review-item', 'trash-2', item.id) +
     '</div>' +
   '</li>';
 }
@@ -100,37 +102,37 @@ export function reviewPage(data) {
   const reviewedThisWeek = items.reduce((sum, item) =>
     sum + (item.history ?? []).filter(entry => entry.date >= weekRange.startDate && entry.date <= weekRange.endDate).length, 0);
 
-  const summary = '<div class="study-summary" aria-label="Review queue summary">' + [
-    ['clock', due.length ? 'peach' : 'sage', 'Due today / overdue', String(due.length)],
-    ['calendar-days', 'sky', 'Upcoming reviews', String(upcoming.length)],
-    ['brain', 'lavender', 'Reviews this week', String(reviewedThisWeek)],
-    ['circle-check', 'sage', 'Stage 4 (30d interval)', String(mastered)],
+  const summary = '<div class="study-summary" aria-label="' + html(t('review.title')) + '">' + [
+    ['clock', due.length ? 'peach' : 'sage', t('review.dueNow'), String(due.length)],
+    ['calendar-days', 'sky', t('review.upcoming'), String(upcoming.length)],
+    ['brain', 'lavender', t('dashboard.thisWeekLabel'), String(reviewedThisWeek)],
+    ['circle-check', 'sage', t('review.stage', { stage: 4 }) + ' (+30d)', String(mastered)],
   ].map(([glyph, tone, label, value]) =>
     '<div class="study-panel study-summary-card"><span class="metric-icon tone-' + tone + '">' + icon(glyph) +
-    '</span><div><p>' + label + '</p><strong>' + value + '</strong></div></div>'
+    '</span><div><p>' + html(label) + '</p><strong>' + value + '</strong></div></div>'
   ).join('') + '</div>';
 
   const ladderInfo = '<div class="review-ladder-banner">' + icon('sparkles') +
-    '<span>Spaced repetition ladder: <strong>Stage 0 (+1d)</strong> → <strong>Stage 1 (+3d)</strong> → <strong>Stage 2 (+7d)</strong> → <strong>Stage 3 (+14d)</strong> → <strong>Stage 4 (+30d)</strong></span></div>';
+    '<span><strong>' + html(t('review.stage', { stage: 0 })) + ' (+1d)</strong> → <strong>' + html(t('review.stage', { stage: 1 })) + ' (+3d)</strong> → <strong>' + html(t('review.stage', { stage: 2 })) + ' (+7d)</strong> → <strong>' + html(t('review.stage', { stage: 3 })) + ' (+14d)</strong> → <strong>' + html(t('review.stage', { stage: 4 })) + ' (+30d)</strong></span></div>';
 
   const dueSection = '<section class="detail-section" aria-labelledby="review-due-heading"><div class="section-heading">' +
-    '<h2 id="review-due-heading">Due today &amp; overdue (' + due.length + ')</h2></div>' +
+    '<h2 id="review-due-heading">' + html(t('review.dueNow')) + ' (' + due.length + ')</h2></div>' +
     (due.length
       ? '<ul class="review-list">' + due.map(item => reviewCard(item, subjects, data.resources, today, true)).join('') + '</ul>'
-      : empty('circle-check', 'All caught up for today', 'Flag a Subject Note, Link, or File—or add a custom topic—to reinforce long-term retention.',
-          data.subjects.length ? action('Add review topic', 'new-review-item', { glyph: 'plus', style: 'primary' }) : '')) +
+      : empty('circle-check', t('review.allCaughtUpTitle'), t('review.allCaughtUpDesc'),
+          data.subjects.length ? action(t('review.addTopic'), 'new-review-item', { glyph: 'plus', style: 'primary' }) : '')) +
     '</section>';
 
   const upcomingSection = '<section class="detail-section" aria-labelledby="review-upcoming-heading"><div class="section-heading">' +
-    '<h2 id="review-upcoming-heading">Upcoming reviews (' + upcoming.length + ')</h2></div>' +
+    '<h2 id="review-upcoming-heading">' + html(t('review.upcoming')) + ' (' + upcoming.length + ')</h2></div>' +
     (upcoming.length
       ? '<ul class="review-list">' + upcoming.map(item => reviewCard(item, subjects, data.resources, today, false)).join('') + '</ul>'
-      : '<p class="study-muted">Items you advance will appear here with their next scheduled review date.</p>') +
+      : '<p class="study-muted">' + html(t('review.emptyDesc')) + '</p>') +
     '</section>';
 
-  return '<div id="review-page">' + pageHeading('Review Queue', 'Reinforce notes, materials, and key topics with spaced repetition.', {
+  return '<div id="review-page">' + pageHeading(t('review.title'), t('review.subtitle'), {
     art: '<span class="page-icon tone-lavender">' + icon('brain') + '</span>',
-    controls: data.subjects.length ? action('Add review topic', 'new-review-item', { glyph: 'plus', style: 'primary' }) : '',
+    controls: data.subjects.length ? action(t('review.addTopic'), 'new-review-item', { glyph: 'plus', style: 'primary' }) : '',
   }) + summary + ladderInfo + dueSection + upcomingSection + '</div>';
 }
 
@@ -139,12 +141,12 @@ export function createReviewActions({ getData, mutate, notify, openSubjectForm }
     'new-review-item': subjectId => {
       const data = getData();
       if (!data.subjects.length) {
-        notify('Create a subject first to add a review topic.', true);
+        notify(t('subject.createFirstTitle'), true);
         return openSubjectForm();
       }
       openEditor({
-        title: 'Add review topic',
-        submit: 'Add to queue',
+        title: t('review.addTopic'),
+        submit: t('common.add'),
         content: reviewItemForm(data.subjects, subjectId || data.subjects[0]?.id),
         onSubmit: form => {
           const fields = Object.fromEntries(form);
@@ -156,7 +158,7 @@ export function createReviewActions({ getData, mutate, notify, openSubjectForm }
               refType: 'custom',
               nextReviewDate: fields.nextReviewDate || studyDate(),
             },
-          }), 'Added to Review Queue.');
+          }), t('review.added'));
         },
       });
     },
@@ -171,13 +173,13 @@ export function createReviewActions({ getData, mutate, notify, openSubjectForm }
       return mutate(() => request('/review-queue', {
         method: 'POST',
         body: {
-          title: subject.name + ' · Subject notes',
+          title: subject.name + ' · ' + t('subject.subjectNotes'),
           subjectId: subject.id,
           refType: 'note',
           refId: subject.id,
           nextReviewDate: studyDate(),
         },
-      }), 'Subject notes added to Review Queue.');
+      }), t('review.added'));
     },
     'queue-material': resourceId => {
       const data = getData();
@@ -196,20 +198,21 @@ export function createReviewActions({ getData, mutate, notify, openSubjectForm }
           refId: resource.id,
           nextReviewDate: studyDate(),
         },
-      }), 'Material added to Review Queue.');
+      }), t('review.added'));
     },
     'review-grade-good': id => mutate(
       () => request('/review-queue/' + id + '/grade', { method: 'POST', body: { result: 'good', date: studyDate() } }),
       undefined,
-      updated => notify('Remembered! Advanced to Stage ' + updated.stage + ' · Next review ' + formatDay(updated.nextReviewDate) + '.'),
+      updated => notify(t('review.graded', { date: formatDay(updated.nextReviewDate) })),
     ),
     'review-grade-again': id => mutate(
       () => request('/review-queue/' + id + '/grade', { method: 'POST', body: { result: 'again', date: studyDate() } }),
-      'Reset to Stage 0 · Scheduled for tomorrow.',
+      undefined,
+      updated => notify(t('review.graded', { date: formatDay(updated.nextReviewDate) })),
     ),
     'delete-review-item': id => mutate(
       () => request('/review-queue/' + id, { method: 'DELETE' }),
-      'Removed from Review Queue.',
+      t('review.removed'),
     ),
   };
 }

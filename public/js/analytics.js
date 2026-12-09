@@ -1,20 +1,21 @@
 import { request } from './api.js';
 import { manualSessionForm, openEditor, studyTasks } from './forms.js';
+import { getLocale, methodLabel, t, weekdayShort } from './i18n.js';
 import { computeWeeklyReviewStats, isoWeekKey, shiftIsoWeek } from './retention.js';
-import { dayMs, durationLabel, methods, studyDate } from './study.js';
+import { dayMs, durationLabel, studyDate } from './study.js';
 import { computeWorkspaceXP } from './theme-xp-model.js';
 import { action, colors, html, icon, option, subjectMark, subjectUrl } from './ui.js';
 import { pageHeading, studyGoalRings } from './views.js';
 
 const dateIndex = date => Date.parse(date) / dayMs;
 const dateKey = day => new Date(day * dayMs).toISOString().slice(0, 10);
-const exactDate = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-const shortDate = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
-const monthFormat = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short' });
-const savedTimeFormat = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
+const fmtExact = ms => new Intl.DateTimeFormat(getLocale(), { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }).format(ms);
+const fmtShort = ms => new Intl.DateTimeFormat(getLocale(), { timeZone: 'UTC', month: 'short', day: 'numeric' }).format(ms);
+const fmtMonth = ms => new Intl.DateTimeFormat(getLocale(), { timeZone: 'UTC', month: 'short' }).format(ms);
+const fmtSavedTime = ms => new Intl.DateTimeFormat(getLocale(), { hour: 'numeric', minute: '2-digit' }).format(ms);
 
-function dateLabel(date, formatter = exactDate) {
-  return formatter.format(dateIndex(date) * dayMs);
+function dateLabel(date, formatter = fmtExact) {
+  return formatter(dateIndex(date) * dayMs);
 }
 
 export function firstStudyDay(today, months) {
@@ -51,16 +52,16 @@ export function studyStreaks(daily, today) {
 }
 
 function summaryCards(total, todayMinutes, { current, longest }) {
-  const days = count => count + (count === 1 ? ' day' : ' days');
+  const days = count => count === 1 ? t('analytics.dayUnitOne') : t('analytics.daysUnit', { count });
   const cards = [
-    ['clock', 'sage', 'Total study hours', durationLabel(total)],
-    ['flame', 'peach', 'Current daily streak', days(current)],
-    ['chart-no-axes-column', 'lavender', 'Longest streak', days(longest)],
-    ['calendar-days', 'sky', 'Today’s study time', durationLabel(todayMinutes)],
+    ['clock', 'sage', t('analytics.totalStudied'), durationLabel(total)],
+    ['flame', 'peach', t('analytics.currentStreak'), days(current)],
+    ['chart-no-axes-column', 'lavender', t('analytics.bestStreak'), days(longest)],
+    ['calendar-days', 'sky', t('dashboard.todayLabel'), durationLabel(todayMinutes)],
   ];
-  return '<div class="study-summary" aria-label="All-time study summary">' + cards.map(([glyph, tone, label, value]) =>
+  return '<div class="study-summary" aria-label="' + html(t('analytics.title')) + '">' + cards.map(([glyph, tone, label, value]) =>
     '<div class="study-panel study-summary-card"><span class="metric-icon tone-' + tone + '">' + icon(glyph) +
-    '</span><div><p>' + label + '</p><strong>' + value + '</strong></div></div>').join('') + '</div>';
+    '</span><div><p>' + html(label) + '</p><strong>' + html(value) + '</strong></div></div>').join('') + '</div>';
 }
 
 function level(minutes) {
@@ -91,32 +92,35 @@ function heatmap(daily, subjects, today, start, range, selected) {
       const date = dateKey(day);
       const month = new Date(day * dayMs).getUTCMonth();
       if (month !== previousMonth && week !== previousLabelWeek) {
-        months.push('<span style="grid-column:' + (week + 1) + '">' + monthFormat.format(day * dayMs) + '</span>');
+        months.push('<span style="grid-column:' + (week + 1) + '">' + html(fmtMonth(day * dayMs)) + '</span>');
         previousMonth = month;
         previousLabelWeek = week;
       }
       const entry = daily.get(date);
       const minutes = entry?.minutes ?? 0;
       const breakdown = [...(entry?.subjects || [])].sort((a, b) => b[1] - a[1]).map(([id, value]) =>
-        (subjects.get(id)?.name || 'Deleted subject') + ' · ' + durationLabel(value));
-      const label = [dateLabel(date), durationLabel(minutes) + ' studied', ...breakdown].join('\n');
+        (subjects.get(id)?.name || t('analytics.deletedSubject')) + ' · ' + durationLabel(value));
+      const summaryLine = minutes
+        ? t('analytics.heatmapTooltip', { date: dateLabel(date), duration: durationLabel(minutes) })
+        : t('analytics.heatmapNoStudy', { date: dateLabel(date) });
+      const label = [summaryLine, ...breakdown].join('\n');
       days.push('<button type="button" class="study-day level-' + level(minutes) + '" data-action="analytics-day" data-id="' +
         date + '" data-day-index="' + day + '" data-tip="' + html(label) + '" aria-label="' + html(label.replaceAll('\n', ', ')) +
         '" aria-pressed="' + (selected === date) + '"' + (date === today ? ' aria-current="date"' : '') +
         ' tabindex="' + (date === (selected || today) ? 0 : -1) + '"></button>');
     }
   }
-  const legend = ['No study time', '1–29 minutes', '30–59 minutes', '60–119 minutes', '120 minutes or more'];
+  const legend = [durationLabel(0), '1–29', '30–59', '60–119', '120+'];
   return '<section class="study-panel study-heatmap" aria-labelledby="study-heatmap-heading"><div class="study-panel-heading">' +
-    '<h2 id="study-heatmap-heading">Daily study heatmap</h2><div class="filter-select"><select id="analytics-range" aria-label="Heatmap date range">' +
-    [3, 6, 12].map(months => option(String(months), 'Last ' + months + ' months', String(range))).join('') +
+    '<h2 id="study-heatmap-heading">' + html(t('analytics.heatmapTitle')) + '</h2><div class="filter-select"><select id="analytics-range" aria-label="' + html(t('analytics.heatmapTitle')) + '">' +
+    [3, 6, 12].map(m => option(String(m), m + 'm', String(range))).join('') +
     '</select></div></div><div id="study-calendar" class="study-calendar" data-range="' + range + '">' +
-    '<div class="study-calendar-labels" aria-hidden="true"><span>Mon</span><span>Wed</span><span>Fri</span></div>' +
+    '<div class="study-calendar-labels" aria-hidden="true"><span>' + html(weekdayShort(1)) + '</span><span>' + html(weekdayShort(3)) + '</span><span>' + html(weekdayShort(5)) + '</span></div>' +
     '<div class="study-calendar-plot" style="--weeks:' + weeks + '"><div class="study-months" aria-hidden="true">' +
     months.join('') + '</div><div class="study-days">' + days.join('') + '</div></div></div>' +
-    '<div class="study-heatmap-footer"><p>Select a day to view its sessions.</p><div class="study-legend" aria-label="Study intensity from less to more">' +
-    '<span>Less</span>' + legend.map((label, index) => '<i class="level-' + index + '" title="' + label + '"></i>').join('') +
-    '<span>More</span></div></div></section>';
+    '<div class="study-heatmap-footer"><p></p><div class="study-legend" aria-label="' + html(t('analytics.heatmapTitle')) + '">' +
+    '<span>' + html(t('analytics.heatmapLess')) + '</span>' + legend.map((label, index) => '<i class="level-' + index + '" title="' + html(label) + '"></i>').join('') +
+    '<span>' + html(t('analytics.heatmapMore')) + '</span></div></div></section>';
 }
 
 function distribution(sessions, subjects, range) {
@@ -125,61 +129,61 @@ function distribution(sessions, subjects, range) {
   const sorted = [...totals].sort((a, b) => b[1] - a[1]);
   const total = sorted.reduce((sum, [, minutes]) => sum + minutes, 0);
   return '<section class="study-panel" aria-labelledby="study-subject-heading"><div class="study-panel-heading"><div>' +
-    '<h2 id="study-subject-heading">Study time by subject</h2><p class="study-muted">Last ' + range + ' months</p></div></div>' +
+    '<h2 id="study-subject-heading">' + html(t('analytics.subjectDistribution')) + '</h2><p class="study-muted">' + range + 'm</p></div></div>' +
     (sorted.length ? '<ul class="study-subject-bars">' + sorted.map(([id, minutes]) => {
       const subject = subjects.get(id);
-      const name = subject?.name || 'Deleted subject';
+      const name = subject?.name || t('analytics.deletedSubject');
       const color = Object.hasOwn(colors, subject?.color) ? subject.color : 'gray';
       return '<li class="tone-' + color + '"><div>' + (subject ? subjectMark(subject, 'tiny-mark') : '') +
-        '<strong>' + html(name) + '</strong><span>' + durationLabel(minutes) + '</span></div>' +
-        '<progress value="' + minutes + '" max="' + total + '" aria-label="' + html(name + ' share of study time') + '"></progress></li>';
-    }).join('') + '</ul>' : '<p class="study-muted">Study time will appear here when you log a session.</p>') + '</section>';
+        '<strong>' + html(name) + '</strong><span>' + html(durationLabel(minutes)) + '</span></div>' +
+        '<progress value="' + minutes + '" max="' + total + '" aria-label="' + html(name) + '"></progress></li>';
+    }).join('') + '</ul>' : '<p class="study-muted">' + html(t('analytics.noSessions')) + '</p>') + '</section>';
 }
 
 function focusRatingBadge(rating) {
   if (!Number.isSafeInteger(rating) || rating < 1 || rating > 5) return '';
   const tone = rating >= 4 ? 'rating-high' : rating === 3 ? 'rating-mid' : 'rating-low';
-  return '<span class="badge session-rating ' + tone + '" title="Focus quality: ' + rating + ' out of 5" aria-label="Focus quality ' + rating + ' out of 5">' +
+  return '<span class="badge session-rating ' + tone + '" title="' + rating + '/5" aria-label="' + rating + '/5">' +
     icon('star') + '<span>' + rating + '/5</span></span>';
 }
 
 function sessionLog(sessions, subjects, tasks, selected) {
-  const heading = selected ? dateLabel(selected) : 'Recent sessions';
+  const heading = selected ? dateLabel(selected) : t('analytics.recentSessions');
   const sorted = sessions.filter(record => !selected || record.date === selected).sort((a, b) =>
     b.date.localeCompare(a.date) || b.timestamp.localeCompare(a.timestamp));
   const visible = selected ? sorted : sorted.slice(0, 12);
   return '<section class="study-panel" aria-labelledby="study-log-heading"><div class="study-panel-heading"><h2 id="study-log-heading">' +
-    html(heading) + '</h2>' + (selected ? action('Clear day', 'analytics-clear-day') : '') + '</div>' +
+    html(heading) + '</h2>' + (selected ? action(t('common.clear'), 'analytics-clear-day') : '') + '</div>' +
     (visible.length ? '<ul class="study-session-list">' + visible.map(record => {
       const subject = subjects.get(record.subjectId);
       const task = record.taskId && tasks.get(record.taskId);
       const summary = typeof record.summary === 'string' ? record.summary.trim() : '';
-      return '<li>' + (subject ? subjectMark(subject, 'small-mark') : '') + '<div class="session-log-copy"><strong>' + html(subject?.name || 'Deleted subject') +
-        '</strong><p>' + [task?.title || (record.taskId ? 'Deleted task' : ''), methods[record.method]?.label || 'Manual',
-          selected ? '' : dateLabel(record.date, shortDate)]
+      return '<li>' + (subject ? subjectMark(subject, 'small-mark') : '') + '<div class="session-log-copy"><strong>' + html(subject?.name || t('analytics.deletedSubject')) +
+        '</strong><p>' + [task?.title || (record.taskId ? t('analytics.deletedTask') : ''), methodLabel(record.method || 'manual'),
+          selected ? '' : dateLabel(record.date, fmtShort)]
           .filter(Boolean).map(html).join(' · ') + '</p>' +
         (summary ? '<p class="session-summary">' + html(summary) + '</p>' : '') +
         '</div><div class="session-log-badges">' + focusRatingBadge(record.focusRating) +
-        '<span class="badge">' + durationLabel(record.durationMinutes) + '</span></div></li>';
-    }).join('') + '</ul>' : '<p class="study-muted">' + (selected ? 'No study sessions on this day.' : 'No study sessions in this period.') +
+        '<span class="badge">' + html(durationLabel(record.durationMinutes)) + '</span></div></li>';
+    }).join('') + '</ul>' : '<p class="study-muted">' + html(t('analytics.noSessions')) +
     '</p>') + '</section>';
 }
 
 function formatSavedTime(iso) {
-  if (!iso) return 'Auto-saves as you write';
+  if (!iso) return t('notes.saved');
   const parsed = Date.parse(iso);
-  if (Number.isNaN(parsed)) return 'Saved';
-  return 'Saved · ' + savedTimeFormat.format(parsed);
+  if (Number.isNaN(parsed)) return t('notes.saved');
+  return t('notes.saved') + ' · ' + fmtSavedTime(parsed);
 }
 
 function weeklyDeltaBadge(deltaMinutes, deltaPercent, prevMinutes) {
-  if (prevMinutes === 0 && deltaMinutes === 0) return '<span class="badge">Same as prev week</span>';
-  if (prevMinutes === 0 && deltaMinutes > 0) return '<span class="badge weekly-delta-up">+' + html(durationLabel(deltaMinutes)) + ' vs prev week</span>';
-  if (deltaMinutes === 0) return '<span class="badge">0m change vs prev week</span>';
+  if (prevMinutes === 0 && deltaMinutes === 0) return '<span class="badge">0</span>';
+  if (prevMinutes === 0 && deltaMinutes > 0) return '<span class="badge weekly-delta-up">+' + html(durationLabel(deltaMinutes)) + '</span>';
+  if (deltaMinutes === 0) return '<span class="badge">' + html(durationLabel(0)) + '</span>';
   const sign = deltaMinutes > 0 ? '+' : '−';
   const pct = deltaPercent !== null ? ' (' + (deltaPercent > 0 ? '+' : '') + deltaPercent + '%)' : '';
   const cls = deltaMinutes > 0 ? 'weekly-delta-up' : 'weekly-delta-down';
-  return '<span class="badge ' + cls + '">' + sign + html(durationLabel(Math.abs(deltaMinutes))) + pct + ' vs prev week</span>';
+  return '<span class="badge ' + cls + '">' + sign + html(durationLabel(Math.abs(deltaMinutes))) + pct + '</span>';
 }
 
 function weeklyReviewPanel(data, weekKey, currentWeekKey) {
@@ -189,89 +193,89 @@ function weeklyReviewPanel(data, weekKey, currentWeekKey) {
   const isCurrent = stats.range.weekKey === currentWeekKey;
   const prevKey = shiftIsoWeek(currentWeekKey, -1);
   const nextKey = shiftIsoWeek(currentWeekKey, 1);
-  const relativeName = isCurrent ? 'This Week'
-    : stats.range.weekKey === prevKey ? 'Previous Week'
-      : stats.range.weekKey === nextKey ? 'Next Week'
+  const relativeName = isCurrent ? t('analytics.thisWeek')
+    : stats.range.weekKey === prevKey ? t('analytics.prevWeek')
+      : stats.range.weekKey === nextKey ? t('analytics.nextWeek')
         : stats.range.weekKey;
 
-  const switcher = '<section class="study-panel weekly-switcher" aria-label="Week selector">' +
-    '<button type="button" class="button" data-action="weekly-prev">' + icon('chevron-left') + '<span>Previous Week</span></button>' +
+  const switcher = '<section class="study-panel weekly-switcher" aria-label="' + html(t('analytics.weeklyReviewTitle')) + '">' +
+    '<button type="button" class="button" data-action="weekly-prev">' + icon('chevron-left') + '<span>' + html(t('analytics.prevWeek')) + '</span></button>' +
     '<div class="weekly-switcher-center">' +
       '<div class="weekly-switcher-title"><strong>' + html(relativeName) + '</strong><span class="badge">' + html(stats.range.weekKey) + '</span></div>' +
-      '<p class="study-muted">' + html(stats.range.label) + ' (Mon–Sun)</p>' +
-      (isCurrent ? '' : '<button type="button" class="text-link weekly-jump-today" data-action="weekly-current">Back to This Week</button>') +
+      '<p class="study-muted">' + html(stats.range.label) + '</p>' +
+      (isCurrent ? '' : '<button type="button" class="text-link weekly-jump-today" data-action="weekly-current">' + html(t('analytics.thisWeek')) + '</button>') +
     '</div>' +
-    '<button type="button" class="button" data-action="weekly-next"><span>Next Week</span>' + icon('chevron-right') + '</button>' +
+    '<button type="button" class="button" data-action="weekly-next"><span>' + html(t('analytics.nextWeek')) + '</span>' + icon('chevron-right') + '</button>' +
   '</section>';
 
-  const metrics = '<div class="weekly-metrics-grid" aria-label="Weekly summary metrics">' +
+  const metrics = '<div class="weekly-metrics-grid" aria-label="' + html(t('analytics.weeklyReviewTitle')) + '">' +
     '<div class="study-panel weekly-metric-card">' +
-      '<div class="weekly-metric-head"><span class="metric-icon tone-sage">' + icon('clock') + '</span><span>Total Study Time</span></div>' +
+      '<div class="weekly-metric-head"><span class="metric-icon tone-sage">' + icon('clock') + '</span><span>' + html(t('analytics.weekHours')) + '</span></div>' +
       '<strong class="weekly-metric-value">' + html(durationLabel(stats.totalMinutes)) + '</strong>' +
       '<div class="weekly-metric-foot">' + weeklyDeltaBadge(stats.deltaMinutes, stats.deltaPercent, stats.prevMinutes) + '</div>' +
     '</div>' +
     '<div class="study-panel weekly-metric-card">' +
-      '<div class="weekly-metric-head"><span class="metric-icon tone-lavender">' + icon('circle-check') + '</span><span>Task Completion</span></div>' +
+      '<div class="weekly-metric-head"><span class="metric-icon tone-lavender">' + icon('circle-check') + '</span><span>' + html(t('analytics.weekTasksDone')) + '</span></div>' +
       '<strong class="weekly-metric-value">' + stats.completionRate + '%</strong>' +
-      '<div class="weekly-metric-foot"><span class="study-muted">' + stats.completedCount + ' completed · ' + stats.createdCount + ' created</span></div>' +
+      '<div class="weekly-metric-foot"><span class="study-muted">' + stats.completedCount + ' / ' + stats.createdCount + '</span></div>' +
     '</div>' +
     '<div class="study-panel weekly-metric-card">' +
-      '<div class="weekly-metric-head"><span class="metric-icon tone-peach">' + icon('star') + '</span><span>Average Focus Rating</span></div>' +
+      '<div class="weekly-metric-head"><span class="metric-icon tone-peach">' + icon('star') + '</span><span>' + html(t('analytics.weekAvgFocus')) + '</span></div>' +
       '<strong class="weekly-metric-value">' + (stats.avgFocusRating !== null ? stats.avgFocusRating + ' / 5' : '—') + '</strong>' +
-      '<div class="weekly-metric-foot"><span class="study-muted">' + (stats.ratedCount ? 'Across ' + stats.ratedCount + (stats.ratedCount === 1 ? ' rated session' : ' rated sessions') : 'No check-in ratings this week') + '</span></div>' +
+      '<div class="weekly-metric-foot"><span class="study-muted">' + (stats.ratedCount ? stats.ratedCount + ' ★' : '—') + '</span></div>' +
     '</div>' +
     '<div class="study-panel weekly-metric-card">' +
-      '<div class="weekly-metric-head"><span class="metric-icon tone-sky">' + icon('book-open') + '</span><span>Most Studied Subject</span></div>' +
+      '<div class="weekly-metric-head"><span class="metric-icon tone-sky">' + icon('book-open') + '</span><span>' + html(t('common.subject')) + '</span></div>' +
       (stats.mostStudied
         ? '<div class="weekly-top-subject">' + subjectMark(stats.mostStudied.subject, 'small-mark') +
           '<strong>' + html(stats.mostStudied.subject.name) + '</strong></div>' +
-          '<div class="weekly-metric-foot"><span class="badge">' + html(durationLabel(stats.mostStudied.minutes)) + ' logged</span></div>'
-        : '<strong class="weekly-metric-value">—</strong><div class="weekly-metric-foot"><span class="study-muted">No focus sessions logged</span></div>') +
+          '<div class="weekly-metric-foot"><span class="badge">' + html(durationLabel(stats.mostStudied.minutes)) + '</span></div>'
+        : '<strong class="weekly-metric-value">—</strong><div class="weekly-metric-foot"><span class="study-muted">' + html(t('analytics.noSessions')) + '</span></div>') +
     '</div>' +
   '</div>';
 
   const studiedSubjects = stats.subjectBreakdown.filter(row => row.minutes > 0);
   const subjectBalance = '<div class="weekly-balance-grid">' +
     '<section class="study-panel" aria-labelledby="weekly-subjects-heading"><div class="study-panel-heading">' +
-      '<div><h2 id="weekly-subjects-heading">Subject focus this week</h2><p class="study-muted">' + stats.sessionCount + (stats.sessionCount === 1 ? ' session logged' : ' sessions logged') + '</p></div></div>' +
+      '<div><h2 id="weekly-subjects-heading">' + html(t('analytics.subjectDistribution')) + '</h2><p class="study-muted">' + stats.sessionCount + '</p></div></div>' +
       (studiedSubjects.length
         ? '<ul class="study-subject-bars">' + studiedSubjects.map(({ subject, minutes }) => {
             const color = Object.hasOwn(colors, subject.color) ? subject.color : 'gray';
             return '<li class="tone-' + color + '"><div>' + subjectMark(subject, 'tiny-mark') +
               '<strong>' + html(subject.name) + '</strong><span>' + html(durationLabel(minutes)) + '</span></div>' +
-              '<progress value="' + minutes + '" max="' + Math.max(1, stats.totalMinutes) + '" aria-label="' + html(subject.name) + ' share"></progress></li>';
+              '<progress value="' + minutes + '" max="' + Math.max(1, stats.totalMinutes) + '" aria-label="' + html(subject.name) + '"></progress></li>';
           }).join('') + '</ul>'
-        : '<p class="study-muted">Log a Focus Studio or manual session during this week to see your subject balance.</p>') +
+        : '<p class="study-muted">' + html(t('analytics.noSessions')) + '</p>') +
     '</section>' +
     '<section class="study-panel" aria-labelledby="weekly-neglected-heading"><div class="study-panel-heading">' +
-      '<div><h2 id="weekly-neglected-heading">Neglected subjects</h2><p class="study-muted">Active subjects with 0 focus minutes this week</p></div></div>' +
+      '<div><h2 id="weekly-neglected-heading">' + html(t('analytics.neglectedSubjects')) + '</h2></div></div>' +
       (stats.neglectedSubjects.length
         ? '<ul class="weekly-neglected-list">' + stats.neglectedSubjects.map(subject =>
             '<li><a class="weekly-neglected-pill" href="' + subjectUrl(subject.id) + '">' +
               subjectMark(subject, 'tiny-mark') + '<span>' + html(subject.name) + '</span>' +
               icon('arrow-up-right') + '</a></li>'
           ).join('') + '</ul>'
-        : '<div class="weekly-balanced-note">' + icon('circle-check') + '<span>Every active subject received study time this week.</span></div>') +
+        : '<div class="weekly-balanced-note">' + icon('circle-check') + '<span>' + html(t('common.done')) + '</span></div>') +
     '</section>' +
   '</div>';
 
   const reflection = '<section class="study-panel weekly-reflection-panel" aria-labelledby="weekly-reflection-heading">' +
     '<div class="study-panel-heading">' +
-      '<div><h2 id="weekly-reflection-heading">Weekly Reflection</h2><p class="study-muted">Capture takeaways for ' + html(stats.range.label) + '</p></div>' +
+      '<div><h2 id="weekly-reflection-heading">' + html(t('analytics.weeklyReviewTitle')) + '</h2><p class="study-muted">' + html(stats.range.label) + '</p></div>' +
       '<span id="weekly-save-status" class="badge weekly-save-status" role="status" aria-live="polite">' + html(formatSavedTime(entry.updatedAt)) + '</span>' +
     '</div>' +
     '<form id="weekly-review-form" class="weekly-reflection-form" data-week-key="' + html(stats.range.weekKey) + '">' +
       '<div class="weekly-reflection-field">' +
-        '<label for="weekly-wins">' + icon('sparkles') + '<span>Biggest Wins</span></label>' +
-        '<textarea id="weekly-wins" name="wins" rows="3" maxlength="10000" placeholder="What went well this week? Concepts mastered, milestones finished, habits kept…">' + html(entry.wins) + '</textarea>' +
+        '<label for="weekly-wins">' + icon('sparkles') + '<span>' + html(t('analytics.winsLabel')) + '</span></label>' +
+        '<textarea id="weekly-wins" name="wins" rows="3" maxlength="10000" placeholder="' + html(t('analytics.winsPlaceholder')) + '">' + html(entry.wins) + '</textarea>' +
       '</div>' +
       '<div class="weekly-reflection-field">' +
-        '<label for="weekly-blockers">' + icon('circle-alert') + '<span>What Slowed Me Down</span></label>' +
-        '<textarea id="weekly-blockers" name="blockers" rows="3" maxlength="10000" placeholder="Distractions, tough concepts, over-scheduled days, or missing resources…">' + html(entry.blockers) + '</textarea>' +
+        '<label for="weekly-blockers">' + icon('circle-alert') + '<span>' + html(t('analytics.blockersLabel')) + '</span></label>' +
+        '<textarea id="weekly-blockers" name="blockers" rows="3" maxlength="10000" placeholder="' + html(t('analytics.blockersPlaceholder')) + '">' + html(entry.blockers) + '</textarea>' +
       '</div>' +
       '<div class="weekly-reflection-field">' +
-        '<label for="weekly-next-focus">' + icon('arrow-right') + '<span>Main Focus for Next Week</span></label>' +
-        '<textarea id="weekly-next-focus" name="nextWeekFocus" rows="3" maxlength="10000" placeholder="Top 1–2 priorities or study adjustments to carry into next week…">' + html(entry.nextWeekFocus) + '</textarea>' +
+        '<label for="weekly-next-focus">' + icon('arrow-right') + '<span>' + html(t('analytics.nextFocusLabel')) + '</span></label>' +
+        '<textarea id="weekly-next-focus" name="nextWeekFocus" rows="3" maxlength="10000" placeholder="' + html(t('analytics.nextFocusPlaceholder')) + '">' + html(entry.nextWeekFocus) + '</textarea>' +
       '</div>' +
     '</form>' +
   '</section>';
@@ -291,45 +295,45 @@ function workspaceXpSection(data) {
               '<strong>' + html(entry.subject.name) + '</strong>' +
             '</a>' +
             '<div class="xp-subject-badges">' +
-              '<span class="xp-level-badge">' + icon('award') + '<span>Lv. ' + entry.level + '</span></span>' +
-              '<span class="xp-total-num">' + entry.totalXP.toLocaleString() + ' XP</span>' +
+              '<span class="xp-level-badge">' + icon('award') + '<span>' + html(t('subject.levelBadge', { level: entry.level })) + '</span></span>' +
+              '<span class="xp-total-num">' + entry.totalXP.toLocaleString(getLocale()) + ' XP</span>' +
             '</div>' +
           '</div>' +
           '<div class="xp-progress-track" role="progressbar" aria-valuenow="' + entry.progressPercent +
-            '" aria-valuemin="0" aria-valuemax="100" aria-label="' + html(entry.subject.name) + ' Level ' + entry.level + ' progress">' +
+            '" aria-valuemin="0" aria-valuemax="100" aria-label="' + html(t('subject.xpProgressAria', { level: entry.level, percent: entry.progressPercent })) + '">' +
             '<span style="width:' + entry.progressPercent + '%"></span>' +
           '</div>' +
           '<div class="xp-subject-foot">' +
-            '<span>' + entry.xpIntoLevel + ' / ' + entry.xpForNextLevel + ' XP to Lv. ' + (entry.level + 1) + '</span>' +
-            '<span>' + entry.focusMinutes + 'm focus · ' + entry.completedTasks + ' tasks · ' + entry.completedSubtasks + ' subtasks</span>' +
+            '<span>' + html(t('subject.xpToNext', { current: entry.xpIntoLevel, next: entry.xpForNextLevel, nextLevel: entry.level + 1 })) + '</span>' +
+            '<span>' + html(t('subject.xpInlineWithSub', { minutes: entry.focusMinutes, tasks: entry.completedTasks, subtasks: entry.completedSubtasks })) + '</span>' +
           '</div>' +
         '</li>';
       }).join('') + '</ul>'
-    : '<p class="study-muted">Create subjects and log study sessions or complete tasks to build Subject XP.</p>';
+    : '<p class="study-muted">' + html(t('dashboard.noSubjectsDesc')) + '</p>';
 
   return '<section class="study-panel workspace-xp-panel" aria-labelledby="workspace-xp-heading">' +
     '<div class="workspace-xp-summary">' +
       '<div class="workspace-xp-hero">' +
-        '<span class="workspace-level-emblem">' + icon('award') + '<strong>Lv. ' + ws.level + '</strong></span>' +
+        '<span class="workspace-level-emblem">' + icon('award') + '<strong>' + html(t('subject.levelBadge', { level: ws.level })) + '</strong></span>' +
         '<div class="workspace-xp-copy">' +
           '<div class="workspace-xp-title-row">' +
-            '<h2 id="workspace-xp-heading">Workspace Level &amp; Subject Mastery</h2>' +
-            '<span class="badge">' + ws.totalXP.toLocaleString() + ' Total XP</span>' +
+            '<h2 id="workspace-xp-heading">' + html(t('analytics.subjectXpTitle')) + '</h2>' +
+            '<span class="badge">' + ws.totalXP.toLocaleString(getLocale()) + ' XP</span>' +
           '</div>' +
           '<div class="xp-bar-meta">' +
-            '<span>' + ws.xpIntoLevel + ' / ' + ws.xpForNextLevel + ' XP toward Level ' + (ws.level + 1) + '</span>' +
+            '<span>' + html(t('subject.xpToNext', { current: ws.xpIntoLevel, next: ws.xpForNextLevel, nextLevel: ws.level + 1 })) + '</span>' +
             '<strong>' + ws.progressPercent + '%</strong>' +
           '</div>' +
           '<div class="xp-progress-track workspace-xp-track" role="progressbar" aria-valuenow="' + ws.progressPercent +
-            '" aria-valuemin="0" aria-valuemax="100" aria-label="Workspace level progress">' +
+            '" aria-valuemin="0" aria-valuemax="100" aria-label="' + html(t('subject.xpProgressAria', { level: ws.level, percent: ws.progressPercent })) + '">' +
             '<span style="width:' + ws.progressPercent + '%"></span>' +
           '</div>' +
         '</div>' +
       '</div>' +
       '<div class="workspace-xp-sources">' +
-        '<span><strong>' + ws.focusXP.toLocaleString() + ' XP</strong><small>' + ws.focusMinutes + 'm focus (×2)</small></span>' +
-        '<span><strong>' + ws.taskXP.toLocaleString() + ' XP</strong><small>' + ws.completedTasks + ' tasks (×25)</small></span>' +
-        '<span><strong>' + ws.subtaskXP.toLocaleString() + ' XP</strong><small>' + ws.completedSubtasks + ' subtasks (×5)</small></span>' +
+        '<span><strong>' + ws.focusXP.toLocaleString(getLocale()) + ' XP</strong><small>' + html(durationLabel(ws.focusMinutes)) + ' (×2)</small></span>' +
+        '<span><strong>' + ws.taskXP.toLocaleString(getLocale()) + ' XP</strong><small>' + ws.completedTasks + ' ' + html(t('subject.tabTasks').toLowerCase()) + ' (×25)</small></span>' +
+        '<span><strong>' + ws.subtaskXP.toLocaleString(getLocale()) + ' XP</strong><small>' + ws.completedSubtasks + ' ' + html(t('subtasks.heading').toLowerCase()) + ' (×5)</small></span>' +
       '</div>' +
     '</div>' +
     subjectRows +
@@ -376,7 +380,7 @@ export function createAnalytics({ main, getData, mutate, render, notify }) {
       blockers: form.elements.blockers.value,
       nextWeekFocus: form.elements.nextWeekFocus.value,
     };
-    updateSaveStatus('Saving…');
+    updateSaveStatus(t('notes.saving'));
     const run = saveChain.then(async () => {
       try {
         const saved = await request('/weekly-reviews/' + encodeURIComponent(targetWeek), {
@@ -399,7 +403,7 @@ export function createAnalytics({ main, getData, mutate, render, notify }) {
           updateSaveStatus(formatSavedTime(saved.updatedAt));
         }
       } catch (error) {
-        updateSaveStatus('Could not save');
+        updateSaveStatus(t('app.tryAgain'));
         notify(error.message, true);
       }
     });
@@ -428,7 +432,7 @@ export function createAnalytics({ main, getData, mutate, render, notify }) {
     const form = event.target.closest('#weekly-review-form');
     if (!form) return;
     form.dataset.dirty = 'true';
-    updateSaveStatus('Unsaved changes…');
+    updateSaveStatus(t('notes.unsaved'));
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => { void persistWeeklyForm(form); }, 650);
   });
@@ -448,18 +452,18 @@ export function createAnalytics({ main, getData, mutate, render, notify }) {
 
   function newSession() {
     const data = getData();
-    if (!data.subjects.length) return notify('Create a subject before logging a study session.', true);
+    if (!data.subjects.length) return notify(t('subject.createFirstTitle'), true);
     const id = crypto.randomUUID();
     const timestamp = new Date().toISOString();
     openEditor({
-      title: 'Log manual session', submit: 'Log session', content: manualSessionForm(data, selected || studyDate()),
+      title: t('analytics.logManual'), submit: t('common.save'), content: manualSessionForm(data, selected || studyDate()),
       onSubmit: form => {
         const fields = Object.fromEntries(form);
         const record = {
           ...fields, durationMinutes: Number(fields.durationMinutes), taskId: fields.taskId || null,
           id, method: 'manual', timestamp,
         };
-        return mutate(() => request('/study-sessions', { method: 'POST', body: record }), 'Study session logged.');
+        return mutate(() => request('/study-sessions', { method: 'POST', body: record }), t('analytics.manualLogged'));
       },
     });
   }
@@ -477,11 +481,11 @@ export function createAnalytics({ main, getData, mutate, render, notify }) {
       const subjects = new Map(data.subjects.map(item => [item.id, item]));
       const tasks = new Map(data.tasks.map(item => [item.id, item]));
 
-      const tabs = '<nav class="tabs analytics-tabs" aria-label="Analytics sections">' +
+      const tabs = '<nav class="tabs analytics-tabs" aria-label="' + html(t('analytics.title')) + '">' +
         '<button type="button" class="tab-button" data-action="analytics-tab" data-id="overview"' + (tab === 'overview' ? ' aria-current="page"' : '') + '>' +
-          icon('chart-no-axes-column') + '<span>Overview &amp; Heatmap</span></button>' +
+          icon('chart-no-axes-column') + '<span>' + html(t('analytics.heatmapTitle')) + '</span></button>' +
         '<button type="button" class="tab-button" data-action="analytics-tab" data-id="weekly"' + (tab === 'weekly' ? ' aria-current="page"' : '') + '>' +
-          icon('calendar-check') + '<span>Weekly Review</span></button>' +
+          icon('calendar-check') + '<span>' + html(t('analytics.weeklyReviewTitle')) + '</span></button>' +
       '</nav>';
 
       const body = tab === 'weekly'
@@ -494,9 +498,9 @@ export function createAnalytics({ main, getData, mutate, render, notify }) {
           '<div class="study-analytics-grid">' + distribution(recent, subjects, range) + sessionLog(recent, subjects, tasks, selected) +
           '</div><div id="study-day-tooltip" role="tooltip" hidden></div>';
 
-      return '<div id="study-analytics">' + pageHeading('Analytics & Heatmap', '', {
+      return '<div id="study-analytics">' + pageHeading(t('analytics.title'), '', {
         art: '<span class="page-icon tone-lavender">' + icon('chart-no-axes-column') + '</span>',
-        controls: action('Log manual session', 'analytics-log-session', { glyph: 'plus', style: 'primary' }),
+        controls: action(t('analytics.logManual'), 'analytics-log-session', { glyph: 'plus', style: 'primary' }),
       }) + tabs + body + '</div>';
     },
     captureScroll() {

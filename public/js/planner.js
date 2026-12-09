@@ -1,4 +1,5 @@
 import { dayMs } from './study.js';
+import { t, weekdayShort } from './i18n.js';
 
 export const frequencies = ['daily', 'weekdays', 'weekly'];
 export const shortWeekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -26,11 +27,11 @@ export function isRecurring(task) {
 
 export function recurrenceSummary(recurrence) {
   if (!recurrence?.enabled) return '';
-  if (recurrence.frequency === 'daily') return 'Daily';
-  if (recurrence.frequency === 'weekdays') return 'Weekdays';
+  if (recurrence.frequency === 'daily') return t('recurrence.daily');
+  if (recurrence.frequency === 'weekdays') return t('recurrence.weekdays');
   if (recurrence.frequency === 'weekly') {
-    const days = (recurrence.daysOfWeek || []).map(day => shortWeekdays[day]).filter(Boolean);
-    return days.length ? 'Weekly · ' + days.join(', ') : 'Weekly';
+    const days = (recurrence.daysOfWeek || []).map(day => weekdayShort(day)).filter(Boolean);
+    return days.length ? t('recurrence.weekly') + ' · ' + days.join(', ') : t('recurrence.weekly');
   }
   return '';
 }

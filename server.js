@@ -36,6 +36,7 @@ const version = 1;
 const statuses = ['Not Started', 'In Progress', 'Needs Review', 'Done'];
 const priorities = ['Low', 'Medium', 'High'];
 const colors = ['sage', 'lavender', 'peach', 'sky', 'rose', 'gray'];
+const languages = ['en', 'vi'];
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
 const storagePattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const defaultAmbientVolumes = () => ({ brownNoise: 0, rain: 0, whiteNoise: 0 });
@@ -43,6 +44,7 @@ const defaultSettings = () => ({
   theme: 'light',
   themePreset: 'warm-paper',
   fontFamily: 'sans',
+  language: 'en',
   backupRetentionDays: 7,
   sidebarCollapsed: false,
   dailyCapacityMinutes: 240,
@@ -467,10 +469,12 @@ function settingsFields(data) {
   const theme = choice(data.theme ?? themeModeForPreset(data.themePreset ?? 'warm-paper'), ['light', 'dark'], 'theme');
   const themePreset = choice(data.themePreset ?? presetForLegacyTheme(theme), themePresets, 'theme preset');
   const fontFamily = choice(data.fontFamily ?? 'sans', fontFamilies, 'font family');
+  const language = choice(data.language ?? 'en', languages, 'language');
   return {
     theme,
     themePreset,
     fontFamily,
+    language,
     backupRetentionDays: wholeNumber(data.backupRetentionDays ?? 7, 1, Number.MAX_SAFE_INTEGER, 'Daily backups to keep'),
     sidebarCollapsed: data.sidebarCollapsed,
     dailyCapacityMinutes,
@@ -839,7 +843,8 @@ const needsDailyPlansMigration = workspace.dailyPlans == null ||
   Object.values(workspace.dailyPlans).some(plan =>
     !plan || typeof plan !== 'object' || !Array.isArray(plan.topThreeTaskIds) || !Array.isArray(plan.timeBlocks));
 const needsThemeAppearanceMigration = !themePresets.includes(workspace.settings?.themePreset) ||
-  !fontFamilies.includes(workspace.settings?.fontFamily);
+  !fontFamilies.includes(workspace.settings?.fontFamily) ||
+  !languages.includes(workspace.settings?.language);
 const needsSubjectCoverMigration = (workspace.subjects ?? []).some(item => item.coverImage === undefined);
 if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus == null || workspace.studySessions == null ||
   workspace.inbox == null || !Array.isArray(workspace.trash) || needsDailyPlansMigration || !Array.isArray(workspace.milestones) || !Array.isArray(workspace.templates) ||
@@ -897,6 +902,7 @@ if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus 
     theme: themeModeForPreset(migratedPreset),
     themePreset: migratedPreset,
     fontFamily: fontFamilies.includes(workspace.settings?.fontFamily) ? workspace.settings.fontFamily : 'sans',
+    language: languages.includes(workspace.settings?.language) ? workspace.settings.language : 'en',
     backupRetentionDays: workspace.settings?.backupRetentionDays ?? 7,
     dailyCapacityMinutes: workspace.settings?.dailyCapacityMinutes ?? 240,
     ambientVolumes: ambientVolumesFields({

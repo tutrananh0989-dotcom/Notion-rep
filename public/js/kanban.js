@@ -1,5 +1,6 @@
 import { request } from './api.js';
 import { groupTasksByStatus, kanbanStatuses } from './execution-model.js';
+import { statusLabel, t } from './i18n.js';
 import { isRecurring, subtaskStats } from './planner.js';
 import { durationLabel } from './study.js';
 import {
@@ -7,24 +8,24 @@ import {
   priorityBadge, recurrenceBadge, subjectMark, subjectUrl,
 } from './ui.js';
 
-const columnMeta = {
-  'Not Started': { slug: 'waiting', label: 'Not Started' },
-  'In Progress': { slug: 'progress', label: 'In Progress' },
-  'Needs Review': { slug: 'review', label: 'Needs Review' },
-  Done: { slug: 'done', label: 'Done' },
+const columnSlugs = {
+  'Not Started': 'waiting',
+  'In Progress': 'progress',
+  'Needs Review': 'review',
+  Done: 'done',
 };
 
 export function taskViewSwitcher(currentView = 'list', scope = 'global') {
   const views = [
-    ['list', 'List', 'list-todo'],
-    ['roadmap', 'Roadmap', 'route'],
-    ['kanban', 'Kanban', 'kanban'],
+    ['list', t('tasks.viewList'), 'list-todo'],
+    ['roadmap', t('tasks.viewRoadmap'), 'route'],
+    ['kanban', t('tasks.viewKanban'), 'kanban'],
   ];
-  return '<div class="segmented task-view-switcher" role="group" aria-label="Task view mode">' +
+  return '<div class="segmented task-view-switcher" role="group" aria-label="' + html(t('tasks.viewSwitcherLabel')) + '">' +
     views.map(([key, label, glyph]) =>
       '<button type="button" data-action="set-task-view" data-id="' + html(scope + ':' + key) +
       '" aria-pressed="' + (currentView === key) + '">' +
-      icon(glyph) + '<span>' + label + '</span></button>').join('') +
+      icon(glyph) + '<span>' + html(label) + '</span></button>').join('') +
   '</div>';
 }
 
@@ -42,14 +43,14 @@ function kanbanCard(task, subjects, showSubject, today) {
   const dueMarkup = task.deadline
     ? '<span class="kanban-card-due' + (overdue ? ' is-overdue' : '') + '">' +
         icon('calendar-days') +
-        (overdue ? 'Overdue · ' + html(formatDay(task.deadline)) : html(dueLabel(task.deadline))) +
+        (overdue ? html(t('tasks.overdue')) + ' · ' + html(formatDay(task.deadline)) : html(dueLabel(task.deadline))) +
       '</span>'
     : '';
   const estMarkup = task.estimatedMinutes
     ? '<span class="kanban-card-est">' + icon('clock') + html(durationLabel(task.estimatedMinutes)) + '</span>'
     : '';
   const subtaskBar = stats.total
-    ? '<div class="kanban-subtask-bar" title="' + stats.done + ' of ' + stats.total + ' subtasks done">' +
+    ? '<div class="kanban-subtask-bar" title="' + html(t('subtasks.toggle', { done: stats.done, total: stats.total })) + '">' +
         '<span class="kanban-subtask-track"><span style="width:' + stats.percent + '%"></span></span>' +
         '<small>' + stats.done + '/' + stats.total + '</small>' +
       '</div>'
@@ -73,8 +74,8 @@ function kanbanCard(task, subjects, showSubject, today) {
     '<div class="kanban-card-footer">' +
       '<div class="kanban-card-dates">' + dueMarkup + estMarkup + '</div>' +
       '<div class="kanban-card-actions">' +
-        iconAction('Start Focus', 'start-focus', 'play', task.id) +
-        iconAction('Edit task', 'edit-task', 'pencil', task.id) +
+        iconAction(t('tasks.startFocus'), 'start-focus', 'play', task.id) +
+        iconAction(t('tasks.editTask'), 'edit-task', 'pencil', task.id) +
       '</div>' +
     '</div>' +
   '</article>';
@@ -89,12 +90,12 @@ export function kanbanBoard(data, filters = {}, subjectId = '') {
     data.roadmapOrder,
   );
   if (!totalScoped && !filters.kanbanSubjectId) {
-    return empty('kanban', 'No tasks yet', 'Create a task to start organizing work across your Kanban board.',
-      action('New task', 'new-task', { glyph: 'plus', style: 'primary', id: subjectId || undefined }));
+    return empty('kanban', t('tasks.noTasksTitle'), t('tasks.noTasksDesc'),
+      action(t('common.newTask'), 'new-task', { glyph: 'plus', style: 'primary', id: subjectId || undefined }));
   }
   if (!totalFiltered && (filters.search?.trim() || filters.priority || filters.kanbanSubjectId)) {
-    return empty('search', 'No matching tasks', 'Try different search terms or clear your filters.',
-      action('Clear filters', 'clear-filters'));
+    return empty('search', t('tasks.noMatchTitle'), t('tasks.noMatchDesc'),
+      action(t('tasks.clearFilters'), 'clear-filters'));
   }
 
   const subjects = new Map(data.subjects.map(item => [item.id, item]));
@@ -102,30 +103,31 @@ export function kanbanBoard(data, filters = {}, subjectId = '') {
   const today = dateKey();
 
   const colsMarkup = kanbanStatuses.map(status => {
-    const meta = columnMeta[status];
+    const slug = columnSlugs[status] || 'waiting';
+    const label = statusLabel(status);
     const items = columns.get(status) || [];
     const cards = items.length
       ? items.map(task => kanbanCard(task, subjects, showSubject, today)).join('')
-      : '<div class="kanban-empty-slot"><span>Drop tasks here</span></div>';
+      : '<div class="kanban-empty-slot"><span>' + html(t('kanban.emptyColumn')) + '</span></div>';
 
-    return '<section class="kanban-column kanban-tone-' + meta.slug + '" data-kanban-column="' + html(status) +
-      '" aria-label="' + html(meta.label) + ' (' + items.length + ')">' +
+    return '<section class="kanban-column kanban-tone-' + slug + '" data-kanban-column="' + html(status) +
+      '" aria-label="' + html(label) + ' (' + items.length + ')">' +
       '<header class="kanban-col-header">' +
         '<div class="kanban-col-title">' +
           '<span class="kanban-col-dot"></span>' +
-          '<h3>' + html(meta.label) + '</h3>' +
+          '<h3>' + html(label) + '</h3>' +
           '<span class="kanban-col-count" data-kanban-count>' + items.length + '</span>' +
         '</div>' +
         '<button type="button" class="icon-button kanban-add-btn" data-action="kanban-new-task" data-id="' +
-          html(status + ':' + (effectiveSubjectId || '')) + '" title="New task in ' + html(meta.label) +
-          '" aria-label="New task in ' + html(meta.label) + '">' + icon('plus') + '</button>' +
+          html(status + ':' + (effectiveSubjectId || '')) + '" title="' + html(t('kanban.addCard')) +
+          '" aria-label="' + html(t('kanban.addCard')) + '">' + icon('plus') + '</button>' +
       '</header>' +
-      '<div class="kanban-drop-indicator" aria-hidden="true"><span>Move to ' + html(meta.label) + '</span></div>' +
+      '<div class="kanban-drop-indicator" aria-hidden="true"><span>' + html(label) + '</span></div>' +
       '<div class="kanban-col-body">' + cards + '</div>' +
     '</section>';
   }).join('');
 
-  return '<div class="kanban-board" role="region" aria-label="Task Kanban board">' + colsMarkup + '</div>';
+  return '<div class="kanban-board" role="region" aria-label="' + html(t('kanban.boardAria')) + '">' + colsMarkup + '</div>';
 }
 
 export function createKanbanController({ main, getData, mutate, notify }) {
@@ -213,7 +215,7 @@ export function createKanbanController({ main, getData, mutate, notify }) {
         const srcCount = sourceCol.querySelector('[data-kanban-count]');
         if (srcCount) srcCount.textContent = String(remaining);
         if (srcBody && remaining === 0) {
-          srcBody.innerHTML = '<div class="kanban-empty-slot"><span>Drop tasks here</span></div>';
+          srcBody.innerHTML = '<div class="kanban-empty-slot"><span>' + html(t('kanban.emptyColumn')) + '</span></div>';
         }
       }
     }
@@ -229,13 +231,13 @@ export function createKanbanController({ main, getData, mutate, notify }) {
         body,
       }), undefined, updated => {
         if (rollingOver && updated.status === 'Not Started' && updated.deadline) {
-          notify('Completed! Next occurrence scheduled for ' + updated.deadline, false, {
-            label: 'Stop Repeating',
+          notify(t('recurrence.rolledOver', { date: updated.deadline }), false, {
+            label: t('recurrence.stopRepeating'),
             action: 'stop-recurrence-done',
             id: updated.id,
           });
         } else {
-          notify('Moved "' + task.title + '" to ' + toStatus + '.');
+          notify(t('kanban.movedTo', { status: statusLabel(toStatus) }));
         }
       });
     } catch (error) {
