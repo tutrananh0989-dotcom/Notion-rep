@@ -190,6 +190,7 @@ test('uploads survive backup and restore, and direct, cascading and workspace de
     const preview = await fetch(origin + example.fileUrl + '?preview=1');
     assert.match(await preview.text(), /Graph traversal practice/);
     await api('DELETE', '/resources/' + example.id, 204);
+    await api('DELETE', '/trash', 204); // deletes are soft; empty the trash to remove the bytes
     return api('GET', '/workspace', 200);
   };
   let workspace = await sample();
@@ -216,6 +217,11 @@ test('uploads survive backup and restore, and direct, cascading and workspace de
     if (mode === 'resource') await api('DELETE', '/resources/' + item.id, 204);
     if (mode === 'task') await api('DELETE', '/tasks/' + task.id, 204);
     if (mode === 'subject') await api('DELETE', '/subjects/' + task.subjectId, 204);
+    if (['resource', 'task', 'subject'].includes(mode)) {
+      // Soft deletes keep the bytes on disk until the trash is emptied.
+      assert.deepEqual(await files(), stored);
+      await api('DELETE', '/trash', 204);
+    }
     if (mode === 'import') {
       const backup = await api('GET', '/export', 200);
       const invalid = structuredClone(backup);
@@ -227,6 +233,7 @@ test('uploads survive backup and restore, and direct, cascading and workspace de
       assert.deepEqual(await (await fetch(origin + item.fileUrl)).text(), 'study notes');
       assert.ok(!(await files()).includes(stored[0]));
       await api('DELETE', '/resources/' + item.id, 204);
+      await api('DELETE', '/trash', 204);
     }
     if (mode === 'sample') await sample();
     if (mode === 'reset') {
@@ -317,6 +324,8 @@ test('Inbox filing, tag normalization and reading status round-trip with uploade
   assert.equal(restored.inbox[0].fileMeta.originalName, 'inbox.md');
   assert.match(await (await fetch(origin + inboxFile.fileUrl)).text(), /Evidence/);
   await api('DELETE', '/inbox/' + inboxFile.id, 204);
+  assert.equal((await readdir(path.join(directory, 'uploads'))).length, 2);
+  await api('DELETE', '/trash', 204);
   assert.equal((await readdir(path.join(directory, 'uploads'))).length, 1);
 });
 

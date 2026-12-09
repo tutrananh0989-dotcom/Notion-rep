@@ -46,7 +46,8 @@ export function hideToast() {
 
 export function notify(message, failed = false, toastAction = null) {
   const toast = document.querySelector('#toast');
-  const button = toastAction ? '<button type="button" class="toast-action" data-action="' + html(toastAction.action) + '"' +
+  const button = toastAction ? '<button type="button" class="toast-action' + (toastAction.prominent ? ' toast-action-prominent' : '') +
+    '" data-action="' + html(toastAction.action) + '"' +
     (toastAction.id ? ' data-id="' + html(toastAction.id) + '"' : '') + '>' + html(toastAction.label) + '</button>' : '';
   toast.innerHTML = icon(failed ? 'circle-alert' : 'circle-check') + '<span>' + html(message) + '</span>' + button;
   toast.classList.toggle('toast-error', failed);
@@ -55,7 +56,19 @@ export function notify(message, failed = false, toastAction = null) {
   toast.showPopover?.();
   refreshIcons();
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, failed || toastAction ? 6500 : 3200);
+  toastTimer = setTimeout(hideToast, toastAction?.duration ?? (failed || toastAction ? 6500 : 3200));
+}
+
+export const undoDurationMs = 8000;
+
+// Bottom toast shown after a soft delete; "Undo" restores the Trash entry in place.
+export function notifyDeleted(name, trashId) {
+  const text = String(name ?? '').replace(/\s+/g, ' ').trim() || 'item';
+  const label = text.length > 60 ? text.slice(0, 59) + '…' : text;
+  if (!trashId) return notify('Deleted ' + label);
+  notify('Deleted ' + label, false, {
+    label: 'Undo', action: 'trash-undo', id: trashId, duration: undoDurationMs, prominent: true,
+  });
 }
 
 export function subjectMark(subject, size = '') {

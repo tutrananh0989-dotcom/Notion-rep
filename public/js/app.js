@@ -1,4 +1,4 @@
-import { exportBackup, importBackup, request } from './api.js';
+import { exportBackup, exportCalendar, importBackup, request, softDelete } from './api.js';
 import { createAnalytics } from './analytics.js';
 import { createAppearanceController, createCoverController } from './appearance.js';
 import { setupCommands } from './commands.js';
@@ -15,8 +15,9 @@ import { createReviewActions, dueReviewCount, reviewPage } from './review.js';
 import { roadmapDrawer, roadmapDrawerMeta, roadmapPage, roadmapTasks } from './roadmap.js';
 import { createScheduleController } from './schedule.js';
 import { createTemplatesController } from './templates.js';
+import { createTrashController, trashPage } from './trash.js';
 import { subtaskManager, todayActionCount, todayPage } from './today.js';
-import { action, dateKey, empty, hideToast, html, icon, iconAction, notify, refreshIcons, subjectMark, subjectUrl } from './ui.js';
+import { action, dateKey, empty, hideToast, html, icon, iconAction, notify, notifyDeleted, refreshIcons, subjectMark, subjectUrl } from './ui.js';
 import { allTasks, backupRows, dashboard, materialList, settingsPage, subjectPage, tagsPage, taskList, taskPage } from './views.js';
 
 const main = document.querySelector('main');
@@ -70,6 +71,7 @@ const appearance = createAppearanceController({
   onAppearanceChange: () => focus.syncTheme(),
 });
 const covers = createCoverController({ getData: () => data, mutate, notify });
+const trashActions = createTrashController({ getData: () => data, mutate, notify });
 const workspaceChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('study-desk.workspace') : null;
 workspaceChanges?.addEventListener('message', () => load());
 
@@ -86,7 +88,7 @@ function route() {
     catch { return { section, tag: '' }; }
   }
   if (section === 'tasks' && id) return { section: 'task', id };
-  if (['tasks', 'roadmap', 'focus', 'review', 'analytics', 'settings', 'inbox'].includes(section)) return { section };
+  if (['tasks', 'roadmap', 'focus', 'review', 'analytics', 'settings', 'inbox', 'trash'].includes(section)) return { section };
   return { section: 'dashboard' };
 }
 
@@ -121,6 +123,13 @@ function renderChrome(current, crumbs = []) {
   const inboxBadge = document.querySelector('#inbox-count');
   inboxBadge.textContent = data.inbox.length;
   document.querySelector('[data-nav="inbox"]').setAttribute('aria-label', 'Inbox, ' + data.inbox.length + ' items');
+  const trashBadge = document.querySelector('#trash-count');
+  if (trashBadge) {
+    const trashTotal = data.trash?.length ?? 0;
+    trashBadge.textContent = trashTotal || '';
+    trashBadge.hidden = !trashTotal;
+    document.querySelector('[data-nav="trash"]')?.setAttribute('aria-label', 'Trash, ' + trashTotal + (trashTotal === 1 ? ' item' : ' items'));
+  }
   const todayBadge = document.querySelector('#today-count');
   if (todayBadge) {
     const todayTotal = todayActionCount(data);
@@ -175,6 +184,10 @@ function render() {
     case 'inbox':
       crumbs = [['Inbox']];
       content = inboxPage(data);
+      break;
+    case 'trash':
+      crumbs = [['Trash']];
+      content = trashPage(data);
       break;
     case 'tags':
       crumbs = current.tag ? [['Tags', '#/tags'], ['#' + current.tag]] : [['Tags']];
@@ -363,7 +376,7 @@ function editSubject(subject) {
   openEditor({
     title: subject ? 'Edit subject' : 'New subject', content: subjectForm(subject),
     submit: subject ? 'Save changes' : 'Create subject',
-    deleteAction: subject && (() => confirmDelete('subjects', subject)),
+    deleteAction: subject && (() => deleteItem('subjects', subject)),
     onSubmit: form => save('subjects', subject?.id, Object.fromEntries(form), subject ? 'Subject saved.' : 'Subject created.'),
   });
 }
@@ -374,7 +387,7 @@ function editTask(task, subjectId, defaults = {}) {
     title: task ? 'Edit task' : 'New task',
     content: taskForm(data.subjects, task ?? { subjectId, ...defaults }),
     submit: task ? 'Save changes' : 'Create task',
-    deleteAction: task && (() => confirmDelete('tasks', task)),
+    deleteAction: task && (() => deleteItem('tasks', task)),
     onSubmit: form => {
       const fields = parseTaskForm(form, task);
       const rollingOver = Boolean(task && task.status !== 'Done' && fields.status === 'Done' && fields.recurrence?.enabled);
@@ -447,25 +460,17 @@ function editMaterial(subjectId, taskId, resource) {
   });
 }
 
-function confirmDelete(collection, item) {
-  const label = { subjects: 'subject', tasks: 'task', resources: 'material' }[collection];
-  const effects = {
-    subjects: ' Its tasks, notes, and materials will also be deleted.',
-    tasks: ' Its attachments will also be deleted.',
-    resources: item.type === 'file' ? ' The local file will be removed from the workspace.' : '',
-  };
-  openEditor({
-    title: 'Delete ' + label + '?', danger: true, submit: 'Delete ' + label,
-    focusAfterClose: drawer.open ? drawerAttachmentButton : undefined,
-    content: '<p class="dialog-note full-field">Delete <strong>' + html(item.name || item.title) + '</strong>?' +
-      effects[collection] + '</p>',
-    onSubmit: () => mutate(() => request('/' + collection + '/' + item.id, { method: 'DELETE' }),
-      'Deleted ' + label + '.', () => {
-        const current = route();
-        if (current.id !== item.id) return;
-        location.hash = collection === 'subjects' ? '#/' : subjectUrl(item.subjectId);
-      }),
-  });
+// Soft delete: the item moves to the Trash (its files stay on disk) and the toast offers an instant Undo.
+function deleteItem(collection, item) {
+  if (!item) return;
+  let trashId;
+  return mutate(async () => {
+    trashId = await softDelete('/' + collection + '/' + item.id);
+  }, undefined, () => {
+    const current = route();
+    if (current.id !== item.id) return;
+    location.hash = collection === 'subjects' ? '#/' : subjectUrl(item.subjectId);
+  }).then(() => notifyDeleted(item.name || item.title, trashId));
 }
 
 function setSettings(fields) {
@@ -498,7 +503,7 @@ function replaceWorkspace(action) {
   const label = sample ? 'Load sample workspace' : 'Reset workspace';
   openEditor({
     title: label + '?', submit: label, danger: true,
-    content: '<p class="dialog-note full-field">This replaces your Inbox, subjects, tasks, materials, uploaded files, study history, and settings. It also clears the current timer. Export a backup first to keep a copy.</p>',
+    content: '<p class="dialog-note full-field">This replaces your Inbox, subjects, tasks, materials, uploaded files, Trash, study history, and settings. It also clears the current timer. Export a backup first to keep a copy.</p>',
     onSubmit: () => mutate(() => request('/workspace/' + action, { method: 'POST', body: { confirm: true } }),
       sample ? 'Sample workspace loaded.' : 'Workspace reset.', undefined, true),
   });
@@ -717,6 +722,7 @@ const actions = {
   ...templates.actions,
   ...appearance.actions,
   ...covers.actions,
+  ...trashActions,
   reload: load,
   sidebar: () => {
     if (mobile.matches) {
@@ -861,14 +867,14 @@ const actions = {
   'roadmap-move-up': id => moveRoadmapTask(id, { offset: -1 }),
   'roadmap-move-down': id => moveRoadmapTask(id, { offset: 1 }),
   'edit-task': id => editTask(data.tasks.find(item => item.id === id)),
-  'delete-task': id => confirmDelete('tasks', data.tasks.find(item => item.id === id)),
+  'delete-task': id => deleteItem('tasks', data.tasks.find(item => item.id === id)),
   'new-resource': id => editMaterial(id),
   'new-task-resource': id => editMaterial(data.tasks.find(item => item.id === id).subjectId, id),
   'edit-resource': id => {
     const resource = data.resources.find(item => item.id === id);
     editMaterial(resource.subjectId, resource.taskId, resource);
   },
-  'delete-resource': id => confirmDelete('resources', data.resources.find(item => item.id === id)),
+  'delete-resource': id => deleteItem('resources', data.resources.find(item => item.id === id)),
   'remove-tag': (tag, target) => updateTags(target.form, tag, true),
   'cycle-reading': (id, button) => {
     button.disabled = true;
@@ -886,6 +892,10 @@ const actions = {
   export: async () => {
     await exportBackup();
     notify('Backup downloaded.');
+  },
+  'export-calendar': async subjectId => {
+    await exportCalendar({ subjectId });
+    notify('Calendar downloaded as workspace-schedule.ics.');
   },
   'sample-workspace': () => replaceWorkspace('sample'),
   'reset-workspace': () => replaceWorkspace('reset'),

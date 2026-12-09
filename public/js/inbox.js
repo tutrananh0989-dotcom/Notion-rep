@@ -1,7 +1,7 @@
-import { request } from './api.js';
+import { request, softDelete } from './api.js';
 import { openEditor } from './forms.js';
 import { capturedUrl } from './knowledge.js';
-import { action, empty, formatDay, html, icon, notify, option, priorities, sizeLabel, subjectUrl } from './ui.js';
+import { action, empty, formatDay, html, icon, notify, notifyDeleted, option, priorities, sizeLabel, subjectUrl } from './ui.js';
 import { pageHeading } from './views.js';
 
 export function captureBar(showLink = false) {
@@ -127,13 +127,11 @@ export function createInbox({ getData, mutate, openSubjectForm, flushNotes }) {
     'inbox-delete': id => {
       const item = getData().inbox.find(entry => entry.id === id);
       if (!item) return;
-      openEditor({
-        title: 'Delete Inbox entry?', submit: 'Delete entry', danger: true,
-        content: '<p class="dialog-note full-field">' + (item.type === 'file' ?
-          'This deletes the Inbox entry and its uploaded file.' : 'This deletes the entry from your Inbox.') + '</p>',
-        onSubmit: () => mutate(() => request('/inbox/' + id, { method: 'DELETE' }), 'Inbox entry deleted.'),
-        focusAfterClose: () => document.querySelector('#capture-content'),
-      });
+      // Soft delete: the entry (and any uploaded file) moves to the Trash with an instant Undo.
+      let trashId;
+      return mutate(async () => {
+        trashId = await softDelete('/inbox/' + id);
+      }).then(() => notifyDeleted(item.type === 'file' ? item.fileMeta.originalName : item.content, trashId));
     },
   };
 }

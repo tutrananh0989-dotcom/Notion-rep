@@ -258,7 +258,12 @@ export function todayPage(data, uiState = {}) {
   const formattedDate = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date());
   const todayBlocks = data.dailyPlans?.[today]?.timeBlocks ?? [];
   const scheduledMins = todayBlocks.reduce((sum, block) => sum + block.durationMinutes, 0);
-  const controls = data.subjects.length ? action('New task', 'new-task', { glyph: 'plus', style: 'primary' }) : '';
+  const controls = data.subjects.length
+    ? '<div class="page-heading-actions">' +
+      action('Export Calendar (.ics)', 'export-calendar', {
+        glyph: 'calendar-days', title: 'Download task deadlines and time blocks as an .ics file for Google or Apple Calendar',
+      }) + action('New task', 'new-task', { glyph: 'plus', style: 'primary' }) + '</div>'
+    : '';
   const heading = '<div class="page-heading"><div class="page-heading-copy"><span class="page-icon tone-sage">' +
     icon('calendar-check') + '</span><div><h1>Today</h1><p>' + html(formattedDate) +
     ' · Focus on what matters most right now.</p></div></div>' + controls + '</div>';

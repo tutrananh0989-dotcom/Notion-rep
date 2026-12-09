@@ -217,8 +217,15 @@ export function roadmapContent(data, state, { fixedSubjectId = '', switcher = ''
 export function roadmapPage(data, state) {
   const hasSubjects = data.subjects.length > 0;
   const add = hasSubjects ? action('New task', 'roadmap-add', { glyph: 'plus', style: 'primary' }) : '';
+  const exportCalendar = hasSubjects
+    ? action('Export Calendar (.ics)', 'export-calendar', {
+        glyph: 'calendar-days', id: state.subjectId || undefined,
+        title: 'Download task deadlines and time blocks as an .ics file for Google or Apple Calendar',
+      })
+    : '';
   const header = pageHeading('Roadmap', 'Plan active tasks across your subjects.', {
-    art: '<span class="page-icon tone-sage">' + icon('route') + '</span>', controls: add,
+    art: '<span class="page-icon tone-sage">' + icon('route') + '</span>',
+    controls: hasSubjects ? '<div class="page-heading-actions">' + exportCalendar + add + '</div>' : '',
   });
   if (!hasSubjects) return header + empty('book-open', 'Create a subject first', 'Each task belongs to a subject.',
     action('New subject', 'new-subject', { glyph: 'plus', style: 'primary' }));

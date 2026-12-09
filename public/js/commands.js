@@ -7,6 +7,7 @@ const views = [
   ['Focus Studio', '#/focus', 'timer'], ['Review Queue', '#/review', 'brain'],
   ['Analytics & Heatmap', '#/analytics', 'chart-no-axes-column'],
   ['Settings', '#/settings', 'settings'], ['Inbox', '#/inbox', 'inbox'], ['Tags', '#/tags', 'tag'],
+  ['Trash', '#/trash', 'trash-2'],
 ];
 
 export function setupCommands({ getData, quickCommand, choose }) {

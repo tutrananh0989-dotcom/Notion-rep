@@ -443,7 +443,9 @@ export function settingsPage(settings) {
     '<label for="settings-capacity-input" class="sr-only">Daily workload capacity in minutes</label>' +
     '<input id="settings-capacity-input" name="dailyCapacityMinutes" type="number" min="1" max="1440" step="15" value="' +
     html(capacity) + '" required><span class="capacity-unit">min</span>' +
-    '<button type="submit" class="button primary compact-btn">Save</button></form></div></div></section>' +
+    '<button type="submit" class="button primary compact-btn">Save</button></form></div><div class="setting-row">' +
+    '<div><h3>Calendar export</h3><p>Download active task deadlines and your daily time blocks as an .ics file for Google or Apple Calendar. Re-importing updates existing events instead of duplicating them.</p></div>' +
+    action('Export Calendar (.ics)', 'export-calendar', { glyph: 'calendar-days' }) + '</div></div></section>' +
     '<section class="setting-section"><h2>Backups &amp; Data Safety</h2><div class="setting-panel"><div class="setting-row">' +
     '<div><h3>Local snapshots</h3><p>Save a copy now, or restore a previous workspace and its local files.</p></div>' +
     action('Backup Now', 'backup-now', { glyph: 'plus' }) + '</div><div class="setting-row">' +

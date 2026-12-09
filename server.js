@@ -6,6 +6,7 @@ import { constants } from 'node:fs';
 import { copyFile, lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildCalendar, calendarFilename } from './calendar-export.js';
 import { createLocalBackups } from './local-backups.js';
 import { exportSubjectMarkdown } from './subject-markdown.js';
 import { sequenceTasks } from './public/js/roadmap-order.js';
@@ -28,6 +29,9 @@ const uploadDir = path.join(dataDir, 'uploads');
 const workspaceFile = path.join(dataDir, 'workspace.json');
 const maxFileSize = 25 * 1024 * 1024;
 const maxBackupFiles = 96 * 1024 * 1024;
+const trashRetentionDays = 30;
+const trashRetentionMs = trashRetentionDays * 24 * 60 * 60 * 1000;
+const trashItemTypes = ['subject', 'task', 'link', 'file', 'inbox'];
 const version = 1;
 const statuses = ['Not Started', 'In Progress', 'Needs Review', 'Done'];
 const priorities = ['Low', 'Medium', 'High'];
@@ -67,9 +71,10 @@ function defaultFocus() {
 }
 
 class RequestError extends Error {
-  constructor(status, message) {
+  constructor(status, message, reason) {
     super(message);
     this.status = status;
+    if (reason) this.reason = reason;
   }
 }
 
@@ -605,7 +610,7 @@ function fileName(value) {
 
 function emptyWorkspace() {
   return {
-    version, workspaceId: randomUUID(), subjects: [], tasks: [], resources: [], inbox: [],
+    version, workspaceId: randomUUID(), subjects: [], tasks: [], resources: [], inbox: [], trash: [],
     dailyPlans: {}, milestones: [], templates: starterTemplates(), parkingLot: [], reviewQueue: [], weeklyReviews: [],
     settings: defaultSettings(), roadmapOrder: [], focus: defaultFocus(), studySessions: [], retiredStudyTargets: [],
   };
@@ -837,7 +842,7 @@ const needsThemeAppearanceMigration = !themePresets.includes(workspace.settings?
   !fontFamilies.includes(workspace.settings?.fontFamily);
 const needsSubjectCoverMigration = (workspace.subjects ?? []).some(item => item.coverImage === undefined);
 if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus == null || workspace.studySessions == null ||
-  workspace.inbox == null || needsDailyPlansMigration || !Array.isArray(workspace.milestones) || !Array.isArray(workspace.templates) ||
+  workspace.inbox == null || !Array.isArray(workspace.trash) || needsDailyPlansMigration || !Array.isArray(workspace.milestones) || !Array.isArray(workspace.templates) ||
   !Array.isArray(workspace.parkingLot) || !Array.isArray(workspace.reviewQueue) || !Array.isArray(workspace.weeklyReviews) ||
   workspace.settings?.backupRetentionDays == null || workspace.settings.dailyCapacityMinutes == null ||
   needsAmbientMigration || needsGoalsMigration || needsThemeAppearanceMigration || needsSubjectCoverMigration ||
@@ -850,6 +855,7 @@ if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus 
   workspace.focus ??= defaultFocus();
   workspace.studySessions ??= [];
   workspace.inbox ??= [];
+  workspace.trash = Array.isArray(workspace.trash) ? workspace.trash : [];
   workspace.dailyPlans = dailyPlansMapFields(
     workspace.dailyPlans && typeof workspace.dailyPlans === 'object' && !Array.isArray(workspace.dailyPlans) ? workspace.dailyPlans : {},
     workspace,
@@ -970,6 +976,8 @@ function storedFiles(data) {
     ...(data.subjects ?? [])
       .filter(subject => isUploadedCover(subject.coverImage))
       .map(subject => ({ storageName: subject.coverImage, originalName: 'cover.img' })),
+    // Soft-deleted items keep their bytes until they are permanently deleted or purged.
+    ...(data.trash ?? []).flatMap(trashStoredFiles),
   ];
 }
 
@@ -996,8 +1004,13 @@ function publicResource(resource) {
 }
 
 function publicWorkspace(data) {
-  const { retiredStudyTargets, ...fields } = data;
-  return { ...fields, resources: data.resources.map(publicResource), inbox: data.inbox.map(publicInboxItem) };
+  const { retiredStudyTargets, trash, ...fields } = data;
+  return {
+    ...fields,
+    resources: data.resources.map(publicResource),
+    inbox: data.inbox.map(publicInboxItem),
+    trash: publicTrash(data),
+  };
 }
 
 function publicInboxItem(item) {
@@ -1034,6 +1047,301 @@ async function regularFile(file) {
   }
   throw new RequestError(404, 'The uploaded file is missing.');
 }
+
+// ---------------------------------------------------------------------------
+// Trash: 30-day soft delete. Trashed items are moved out of the live collections (so no view,
+// export or calendar can see them) and kept whole inside `workspace.trash`, along with their
+// uploaded files, until they are restored, permanently deleted, or purged after 30 days.
+// ---------------------------------------------------------------------------
+
+function trashStoredFiles(entry) {
+  const payload = entry?.payload ?? {};
+  const files = [];
+  if (Array.isArray(payload.resources)) files.push(...payload.resources.filter(item => item?.type === 'file'));
+  if (payload.resource?.type === 'file') files.push(payload.resource);
+  if (payload.item?.type === 'file' && payload.item.fileMeta) files.push(payload.item.fileMeta);
+  if (isUploadedCover(payload.subject?.coverImage)) {
+    files.push({ storageName: payload.subject.coverImage, originalName: 'cover.img' });
+  }
+  return files.filter(file => typeof file?.storageName === 'string');
+}
+
+function trashTime(entry) {
+  const time = Date.parse(entry?.deletedAt);
+  return Number.isNaN(time) ? Date.now() : time;
+}
+
+function addTrash(draft, itemType, payload, originalParentId) {
+  const entry = {
+    id: randomUUID(),
+    itemType,
+    ...(originalParentId ? { originalParentId } : {}),
+    payload,
+    deletedAt: new Date().toISOString(),
+  };
+  (draft.trash ??= []).push(entry);
+  return entry;
+}
+
+function insertAt(list, item, index) {
+  const position = Number.isInteger(index) ? Math.max(0, Math.min(index, list.length)) : list.length;
+  list.splice(position, 0, item);
+}
+
+// Remember where removed tasks sat in the plan so a restore can put them back.
+function planningSnapshot(draft, taskIds, subjectId = null) {
+  const snapshot = { timeBlocks: [], topThree: [], roadmapOrder: [] };
+  for (const [date, plan] of Object.entries(draft.dailyPlans ?? {})) {
+    for (const block of plan?.timeBlocks ?? []) {
+      if ((block.taskId && taskIds.has(block.taskId)) || (subjectId && block.subjectId === subjectId)) {
+        snapshot.timeBlocks.push({ date, block: structuredClone(block) });
+      }
+    }
+    for (const taskId of plan?.topThreeTaskIds ?? []) {
+      if (taskIds.has(taskId)) snapshot.topThree.push({ date, taskId });
+    }
+  }
+  draft.roadmapOrder.forEach((id, index) => {
+    if (taskIds.has(id)) snapshot.roadmapOrder.push({ id, index });
+  });
+  return snapshot;
+}
+
+function forgetTasks(draft) {
+  const taskIds = new Set(draft.tasks.map(task => task.id));
+  draft.roadmapOrder = draft.roadmapOrder.filter(taskId => taskIds.has(taskId));
+  pruneDailyPlans(draft, taskIds);
+}
+
+function restorePlanning(draft, planning = {}, subjectOverride = null) {
+  const taskIds = new Set(draft.tasks.map(task => task.id));
+  const subjectIds = new Set(draft.subjects.map(subject => subject.id));
+  const planFor = date => {
+    const plan = draft.dailyPlans[date] ??= { topThreeTaskIds: [], timeBlocks: [] };
+    plan.topThreeTaskIds ??= [];
+    plan.timeBlocks ??= [];
+    return plan;
+  };
+  for (const { date, block } of planning.timeBlocks ?? []) {
+    if (block.taskId && !taskIds.has(block.taskId)) continue;
+    const wanted = subjectOverride ?? block.subjectId;
+    const subjectId = wanted && subjectIds.has(wanted) ? wanted : null;
+    const plan = planFor(date);
+    const existing = plan.timeBlocks.find(item => item.id === block.id);
+    if (existing) existing.subjectId = subjectId;
+    else if (plan.timeBlocks.length < 100) plan.timeBlocks.push({ ...block, subjectId });
+    plan.timeBlocks.sort((a, b) => a.startHour - b.startHour);
+  }
+  for (const { date, taskId } of planning.topThree ?? []) {
+    if (!taskIds.has(taskId)) continue;
+    const plan = planFor(date);
+    if (plan.topThreeTaskIds.length < 3 && !plan.topThreeTaskIds.includes(taskId)) plan.topThreeTaskIds.push(taskId);
+  }
+  if (draft.roadmapOrder.length) {
+    for (const { id, index } of [...(planning.roadmapOrder ?? [])].sort((a, b) => a.index - b.index)) {
+      if (taskIds.has(id) && !draft.roadmapOrder.includes(id)) insertAt(draft.roadmapOrder, id, index);
+    }
+  }
+}
+
+function trashSubject(draft, subject) {
+  const { id } = subject;
+  const tasks = draft.tasks.filter(item => item.subjectId === id);
+  const payload = {
+    subject,
+    index: draft.subjects.indexOf(subject),
+    tasks,
+    resources: draft.resources.filter(item => item.subjectId === id),
+    reviewQueue: draft.reviewQueue.filter(item => item.subjectId === id),
+    milestoneIds: (draft.milestones ?? []).filter(item => item.subjectId === id).map(item => item.id),
+    planning: planningSnapshot(draft, new Set(tasks.map(task => task.id)), id),
+  };
+  retireStudyTarget(draft, id);
+  for (const task of tasks) retireStudyTarget(draft, id, task.id);
+  draft.subjects = draft.subjects.filter(item => item.id !== id);
+  draft.tasks = draft.tasks.filter(item => item.subjectId !== id);
+  draft.resources = draft.resources.filter(item => item.subjectId !== id);
+  draft.reviewQueue = draft.reviewQueue.filter(item => item.subjectId !== id);
+  for (const milestone of draft.milestones ?? []) {
+    if (milestone.subjectId === id) milestone.subjectId = null;
+  }
+  forgetTasks(draft);
+  return addTrash(draft, 'subject', payload);
+}
+
+function trashTask(draft, task) {
+  const resources = draft.resources.filter(item => item.taskId === task.id);
+  const resourceIds = new Set(resources.map(item => item.id));
+  const reviewQueue = draft.reviewQueue.filter(item =>
+    (item.refType === 'file' || item.refType === 'link') && resourceIds.has(item.refId));
+  const payload = {
+    task,
+    index: draft.tasks.indexOf(task),
+    resources,
+    reviewQueue,
+    planning: planningSnapshot(draft, new Set([task.id])),
+  };
+  retireStudyTarget(draft, task.subjectId, task.id);
+  draft.tasks = draft.tasks.filter(item => item.id !== task.id);
+  draft.resources = draft.resources.filter(item => item.taskId !== task.id);
+  draft.reviewQueue = draft.reviewQueue.filter(item => !reviewQueue.includes(item));
+  forgetTasks(draft);
+  return addTrash(draft, 'task', payload, task.subjectId);
+}
+
+function trashResource(draft, resource) {
+  const reviewQueue = draft.reviewQueue.filter(item =>
+    (item.refType === 'file' || item.refType === 'link') && item.refId === resource.id);
+  const payload = { resource, index: draft.resources.indexOf(resource), reviewQueue };
+  draft.resources = draft.resources.filter(item => item.id !== resource.id);
+  draft.reviewQueue = draft.reviewQueue.filter(item => !reviewQueue.includes(item));
+  return addTrash(draft, resource.type === 'file' ? 'file' : 'link', payload, resource.subjectId);
+}
+
+function trashInboxItem(draft, item) {
+  const payload = { item, index: draft.inbox.indexOf(item) };
+  draft.inbox = draft.inbox.filter(entry => entry.id !== item.id);
+  return addTrash(draft, 'inbox', payload);
+}
+
+function ensureFree(list, id, label) {
+  if (list.some(item => item.id === id)) throw new RequestError(409, 'This ' + label + ' already exists in the workspace.');
+}
+
+function restoreTarget(draft, originalId, requestedId) {
+  if (requestedId) return find(draft.subjects, requestedId).id;
+  if (draft.subjects.some(subject => subject.id === originalId)) return originalId;
+  throw new RequestError(409, 'The original subject is no longer available. Choose an active subject to restore into.',
+    'parent-missing');
+}
+
+function restoreReviewItems(draft, items = []) {
+  for (const item of items) {
+    if (!draft.reviewQueue.some(entry => entry.id === item.id)) draft.reviewQueue.push(item);
+  }
+}
+
+function restoreTrashEntry(draft, entry, requestedSubjectId) {
+  const payload = entry.payload ?? {};
+  const resources = payload.resources ?? [];
+  let record;
+  if (entry.itemType === 'subject') {
+    const { subject } = payload;
+    const tasks = payload.tasks ?? [];
+    ensureFree(draft.subjects, subject.id, 'subject');
+    for (const task of tasks) ensureFree(draft.tasks, task.id, 'task');
+    for (const resource of resources) ensureFree(draft.resources, resource.id, 'material');
+    insertAt(draft.subjects, subject, payload.index);
+    draft.tasks.push(...tasks);
+    draft.resources.push(...resources);
+    restoreReviewItems(draft, payload.reviewQueue);
+    for (const milestone of draft.milestones ?? []) {
+      if (!milestone.subjectId && (payload.milestoneIds ?? []).includes(milestone.id)) milestone.subjectId = subject.id;
+    }
+    restorePlanning(draft, payload.planning);
+    record = subject;
+  } else if (entry.itemType === 'task') {
+    const { task } = payload;
+    ensureFree(draft.tasks, task.id, 'task');
+    for (const resource of resources) ensureFree(draft.resources, resource.id, 'material');
+    const subjectId = restoreTarget(draft, task.subjectId, requestedSubjectId);
+    const moved = subjectId !== task.subjectId;
+    if (moved) {
+      task.subjectId = subjectId;
+      for (const resource of resources) resource.subjectId = subjectId;
+      for (const item of payload.reviewQueue ?? []) item.subjectId = subjectId;
+    }
+    insertAt(draft.tasks, task, payload.index);
+    draft.resources.push(...resources);
+    restoreReviewItems(draft, payload.reviewQueue);
+    restorePlanning(draft, payload.planning, moved ? subjectId : null);
+    record = task;
+  } else if (entry.itemType === 'link' || entry.itemType === 'file') {
+    const { resource } = payload;
+    ensureFree(draft.resources, resource.id, 'material');
+    const subjectId = restoreTarget(draft, resource.subjectId, requestedSubjectId);
+    if (subjectId !== resource.subjectId) {
+      resource.subjectId = subjectId;
+      resource.taskId = null;
+      for (const item of payload.reviewQueue ?? []) item.subjectId = subjectId;
+    }
+    // The task may have been deleted or moved while this material sat in the trash.
+    if (resource.taskId && !draft.tasks.some(task => task.id === resource.taskId && task.subjectId === subjectId)) {
+      resource.taskId = null;
+    }
+    insertAt(draft.resources, resource, payload.index);
+    restoreReviewItems(draft, payload.reviewQueue);
+    record = publicResource(resource);
+  } else {
+    const { item } = payload;
+    ensureFree(draft.inbox, item.id, 'Inbox entry');
+    insertAt(draft.inbox, item, payload.index);
+    record = publicInboxItem(item);
+  }
+  draft.trash = draft.trash.filter(item => item.id !== entry.id);
+  return { itemType: entry.itemType, record };
+}
+
+function trashName(entry) {
+  const payload = entry.payload ?? {};
+  let name;
+  if (entry.itemType === 'subject') name = payload.subject?.name;
+  else if (entry.itemType === 'task') name = payload.task?.title;
+  else if (entry.itemType === 'inbox') name = payload.item?.type === 'file' ? payload.item.fileMeta?.originalName : payload.item?.content;
+  else name = payload.resource?.title;
+  return String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Untitled';
+}
+
+function trashDetail(entry) {
+  const payload = entry.payload ?? {};
+  const count = (list, noun) => (list?.length ?? 0) + ' ' + noun + (list?.length === 1 ? '' : 's');
+  if (entry.itemType === 'subject') return count(payload.tasks, 'task') + ' · ' + count(payload.resources, 'material');
+  if (entry.itemType === 'task' && payload.resources?.length) return count(payload.resources, 'attachment');
+  if (entry.itemType === 'file') return payload.resource?.originalName ?? '';
+  if (entry.itemType === 'link') return payload.resource?.url ?? '';
+  return '';
+}
+
+function publicTrash(data, now = Date.now()) {
+  const trashedSubjects = new Map((data.trash ?? [])
+    .filter(entry => entry.itemType === 'subject' && entry.payload?.subject?.id)
+    .map(entry => [entry.payload.subject.id, entry]));
+  return (data.trash ?? []).map(entry => {
+    const expires = trashTime(entry) + trashRetentionMs;
+    const parentId = entry.originalParentId ?? null;
+    const parent = parentId && data.subjects.find(subject => subject.id === parentId);
+    const parentEntry = parentId && !parent ? trashedSubjects.get(parentId) : null;
+    return {
+      id: entry.id,
+      itemType: entry.itemType,
+      name: trashName(entry),
+      detail: trashDetail(entry),
+      originalParentId: parentId,
+      parentName: parent?.name ?? parentEntry?.payload.subject.name ?? null,
+      parentTrashId: parentEntry?.id ?? null,
+      deletedAt: entry.deletedAt,
+      expiresAt: new Date(expires).toISOString(),
+      daysRemaining: Math.max(0, Math.ceil((expires - now) / (24 * 60 * 60 * 1000))),
+    };
+  }).sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+}
+
+// Permanently drops entries older than the retention window. update() then removes any upload
+// that is no longer referenced by the workspace or the remaining trash.
+async function purgeExpiredTrash() {
+  const cutoff = Date.now() - trashRetentionMs;
+  if (!workspace.trash.some(entry => trashTime(entry) <= cutoff)) return 0;
+  return update(draft => {
+    const before = draft.trash.length;
+    draft.trash = draft.trash.filter(entry => trashTime(entry) > cutoff);
+    return before - draft.trash.length;
+  });
+}
+
+await purgeExpiredTrash();
+setInterval(() => {
+  purgeExpiredTrash().catch(error => console.error('Could not purge expired trash:', error));
+}, 6 * 60 * 60 * 1000).unref();
 
 const app = express();
 app.disable('x-powered-by');
@@ -1438,30 +1746,12 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
     res.json(item);
   };
   app.route(base + '/:id').patch(edit).put(edit).delete(async (req, res) => {
-    await update(draft => {
+    // Soft delete: the item (and everything that belongs to it) moves to the trash.
+    const entry = await update(draft => {
       const record = find(draft[name], req.params.id);
-      const { id } = record;
-      draft[name] = draft[name].filter(item => item.id !== id);
-      if (name === 'subjects') {
-        retireStudyTarget(draft, id);
-        for (const task of draft.tasks) {
-          if (task.subjectId === id) retireStudyTarget(draft, id, task.id);
-        }
-        draft.tasks = draft.tasks.filter(item => item.subjectId !== id);
-        draft.resources = draft.resources.filter(item => item.subjectId !== id);
-        draft.reviewQueue = draft.reviewQueue.filter(item => item.subjectId !== id);
-        for (const milestone of draft.milestones ?? []) {
-          if (milestone.subjectId === id) milestone.subjectId = null;
-        }
-      } else {
-        retireStudyTarget(draft, record.subjectId, id);
-        draft.resources = draft.resources.filter(item => item.taskId !== id);
-      }
-      const taskIds = new Set(draft.tasks.map(task => task.id));
-      draft.roadmapOrder = draft.roadmapOrder.filter(taskId => taskIds.has(taskId));
-      pruneDailyPlans(draft, taskIds);
+      return name === 'subjects' ? trashSubject(draft, record) : trashTask(draft, record);
     });
-    res.sendStatus(204);
+    res.set('X-Trash-Id', entry.id).sendStatus(204);
   });
 }
 
@@ -1534,11 +1824,8 @@ app.post('/api/inbox', parseUpload, async (req, res) => {
   res.status(201).json(publicInboxItem(item));
 });
 app.delete('/api/inbox/:id', async (req, res) => {
-  await update(draft => {
-    const item = find(draft.inbox, req.params.id);
-    draft.inbox.splice(draft.inbox.indexOf(item), 1);
-  });
-  res.sendStatus(204);
+  const entry = await update(draft => trashInboxItem(draft, find(draft.inbox, req.params.id)));
+  res.set('X-Trash-Id', entry.id).sendStatus(204);
 });
 
 app.post('/api/inbox/:id/move', async (req, res) => {
@@ -1584,12 +1871,45 @@ const editResource = async (req, res) => {
   res.json(publicResource(item));
 };
 app.route('/api/resources/:id').patch(editResource).put(editResource).delete(async (req, res) => {
+  const entry = await update(draft => trashResource(draft, find(draft.resources, req.params.id)));
+  res.set('X-Trash-Id', entry.id).sendStatus(204);
+});
+
+// --- Trash -----------------------------------------------------------------
+app.get('/api/trash', (_req, res) => res.json(publicTrash(workspace)));
+app.post('/api/trash/:id/restore', async (req, res) => {
+  const body = req.body == null ? {} : object(req.body);
+  const requestedSubjectId = body.subjectId == null || body.subjectId === '' ? null : identifier(body.subjectId, 'subject');
+  const result = await update(draft => restoreTrashEntry(draft, find(draft.trash, req.params.id), requestedSubjectId));
+  res.json(result);
+});
+app.delete('/api/trash/:id', async (req, res) => {
   await update(draft => {
-    const record = find(draft.resources, req.params.id);
-    draft.resources = draft.resources.filter(item => item.id !== record.id);
-    draft.reviewQueue = draft.reviewQueue.filter(item => !((item.refType === 'file' || item.refType === 'link') && item.refId === record.id));
+    const entry = find(draft.trash, req.params.id);
+    draft.trash = draft.trash.filter(item => item.id !== entry.id);
   });
   res.sendStatus(204);
+});
+app.delete('/api/trash', async (_req, res) => {
+  const removed = await update(draft => {
+    const count = draft.trash.length;
+    draft.trash = [];
+    return count;
+  });
+  res.set('X-Trash-Removed', String(removed)).sendStatus(204);
+});
+
+// --- Calendar export -------------------------------------------------------
+app.get('/api/export/calendar.ics', (req, res) => {
+  const { subjectId, includeTimeBlocks } = req.query;
+  const scope = subjectId === undefined || subjectId === '' ? '' : find(workspace.subjects, subjectId).id;
+  const withBlocks = includeTimeBlocks === undefined || includeTimeBlocks === ''
+    ? false
+    : ['true', '1'].includes(choice(includeTimeBlocks, ['true', 'false', '1', '0'], 'includeTimeBlocks option'));
+  const calendar = buildCalendar(workspace, { subjectId: scope, includeTimeBlocks: withBlocks });
+  res.attachment(calendarFilename());
+  res.set('Content-Type', 'text/calendar; charset=utf-8');
+  res.send(calendar);
 });
 
 for (const collection of ['tasks', 'resources']) {
@@ -2066,25 +2386,35 @@ app.get('/api/export', async (_req, res) => {
       const { storageName, ...fields } = metadata;
       return { ...fields, fileData: (await readFile(file)).toString('base64') };
     }
-    const subjects = [];
-    for (const item of workspace.subjects) {
-      if (isUploadedCover(item.coverImage)) {
-        const file = uploadPath(item.coverImage);
-        total += (await regularFile(file)).size;
-        if (total > maxBackupFiles) {
-          throw new RequestError(413, 'This workspace exceeds the 96 MB upload limit for JSON backups. Copy the data folder to create a backup.');
-        }
-        subjects.push({ ...item, coverImageData: (await readFile(file)).toString('base64') });
-      } else {
-        subjects.push(item);
+    const withCover = async item => {
+      if (!isUploadedCover(item.coverImage)) return item;
+      const file = uploadPath(item.coverImage);
+      total += (await regularFile(file)).size;
+      if (total > maxBackupFiles) {
+        throw new RequestError(413, 'This workspace exceeds the 96 MB upload limit for JSON backups. Copy the data folder to create a backup.');
       }
-    }
+      return { ...item, coverImageData: (await readFile(file)).toString('base64') };
+    };
+    const subjects = [];
+    for (const item of workspace.subjects) subjects.push(await withCover(item));
     const resources = [];
     for (const item of workspace.resources) resources.push(item.type === 'file' ? await exportFile(item) : item);
     const inbox = [];
     for (const item of workspace.inbox) inbox.push(item.type === 'file' ? { ...item, fileMeta: await exportFile(item.fileMeta) } : item);
+    // Trashed items travel with the backup, including the bytes of their uploaded files.
+    const trash = [];
+    for (const entry of workspace.trash) {
+      const payload = structuredClone(entry.payload);
+      if (payload.subject) payload.subject = await withCover(payload.subject);
+      if (payload.resources) {
+        payload.resources = await Promise.all(payload.resources.map(item => item.type === 'file' ? exportFile(item) : item));
+      }
+      if (payload.resource?.type === 'file') payload.resource = await exportFile(payload.resource);
+      if (payload.item?.type === 'file') payload.item.fileMeta = await exportFile(payload.item.fileMeta);
+      trash.push({ ...entry, payload });
+    }
     const { retiredStudyTargets, ...fields } = workspace;
-    return { ...fields, subjects, resources, inbox };
+    return { ...fields, subjects, resources, inbox, trash };
   });
   res.attachment('study-desk-backup.json').json(backup);
 });
@@ -2105,6 +2435,110 @@ function importRecords(input, label, fields) {
   return uniqueRecords(input, label, item => ({ ...fields(item), createdAt: timestamp(item.createdAt) }));
 }
 
+// Validates a trash entry from a backup. References are checked loosely: the entry's own
+// subject/task are treated as existing, and the live workspace is re-checked on restore.
+function trashEntryFields(input, { restoreFile, subjectRecord }) {
+  const itemType = choice(input.itemType, trashItemTypes, 'trash item type');
+  if (typeof input.deletedAt !== 'string' || Number.isNaN(Date.parse(input.deletedAt))) invalid('Invalid trash deletion date.');
+  const originalParentId = input.originalParentId == null || input.originalParentId === ''
+    ? null
+    : identifier(input.originalParentId, 'trash parent');
+  const source = object(input.payload);
+  const list = (value, label) => {
+    if (value == null) return [];
+    if (!Array.isArray(value)) invalid(label + ' must be a list.');
+    return value;
+  };
+  const record = (value, fields) => {
+    const item = object(value);
+    return { id: identifier(item.id, 'item ID'), ...fields(item), createdAt: timestamp(item.createdAt) };
+  };
+  const scope = (item, tasks = []) => ({
+    subjects: [{ id: item.subjectId }],
+    tasks: item.taskId ? [{ id: item.taskId, subjectId: item.subjectId }, ...tasks] : tasks,
+    resources: [],
+  });
+  const taskRecord = item => record(item, fields => ({
+    ...taskFields(fields, scope(fields)),
+    ...(fields.completedAt ? { completedAt: timestamp(fields.completedAt) } : {}),
+  }));
+  const resourceRecord = item => record(item, fields => {
+    const type = choice(fields.type, ['link', 'file'], 'resource type');
+    const clean = resourceFields(fields, scope(fields), type);
+    return type === 'file' ? Object.assign(restoreFile(fields), clean) : clean;
+  });
+  const reviewRecord = item => {
+    const fields = object(item);
+    return { id: identifier(fields.id, 'review item ID'), ...reviewQueueFields(fields, scope(fields), { strictRef: false }) };
+  };
+  const planning = (value, subjects, tasks) => {
+    const plan = object(value ?? {});
+    const workspace = { subjects, tasks, resources: [] };
+    const date = entry => {
+      const result = calendarDate(entry.date, 'trash plan date');
+      if (!result) invalid('Invalid trash plan date.');
+      return result;
+    };
+    return {
+      timeBlocks: list(plan.timeBlocks, 'Trashed time blocks').map(value => {
+        const entry = object(value);
+        const block = object(entry.block);
+        return { date: date(entry), block: { id: identifier(block.id, 'time block ID'), ...timeBlockFields(block, workspace, { strict: false }) } };
+      }),
+      topThree: list(plan.topThree, 'Trashed priorities').map(value => {
+        const entry = object(value);
+        return { date: date(entry), taskId: identifier(entry.taskId, 'priority task ID') };
+      }),
+      roadmapOrder: list(plan.roadmapOrder, 'Trashed roadmap order').map(value => {
+        const entry = object(value);
+        return { id: identifier(entry.id, 'roadmap task'), index: wholeNumber(entry.index, 0, 1000000, 'Roadmap position') };
+      }),
+    };
+  };
+  const index = wholeNumber(source.index ?? 0, 0, 1000000, 'Trash position');
+  let payload;
+  if (itemType === 'subject') {
+    const subject = record(source.subject, subjectRecord);
+    const tasks = list(source.tasks, 'Trashed tasks').map(taskRecord);
+    payload = {
+      subject,
+      index,
+      tasks,
+      resources: list(source.resources, 'Trashed materials').map(resourceRecord),
+      reviewQueue: list(source.reviewQueue, 'Trashed review items').map(reviewRecord),
+      milestoneIds: list(source.milestoneIds, 'Trashed milestones').map(id => identifier(id, 'milestone ID')),
+      planning: planning(source.planning, [subject], tasks),
+    };
+  } else if (itemType === 'task') {
+    const task = taskRecord(source.task);
+    payload = {
+      task,
+      index,
+      resources: list(source.resources, 'Trashed materials').map(resourceRecord),
+      reviewQueue: list(source.reviewQueue, 'Trashed review items').map(reviewRecord),
+      planning: planning(source.planning, [{ id: task.subjectId }], [task]),
+    };
+  } else if (itemType === 'inbox') {
+    const item = record(source.item, fields => {
+      const type = choice(fields.type, ['note', 'link', 'file'], 'Inbox type');
+      const clean = inboxFields(fields, type);
+      if (type === 'file') clean.fileMeta = restoreFile(object(fields.fileMeta));
+      return clean;
+    });
+    payload = { item, index };
+  } else {
+    const resource = resourceRecord(source.resource);
+    if (resource.type !== itemType) invalid('Trashed material type does not match its entry.');
+    payload = { resource, index, reviewQueue: list(source.reviewQueue, 'Trashed review items').map(reviewRecord) };
+  }
+  return {
+    itemType,
+    ...(originalParentId ? { originalParentId } : {}),
+    payload,
+    deletedAt: new Date(input.deletedAt).toISOString(),
+  };
+}
+
 async function restoreWorkspace(input, draft, addedFiles, snapshotName) {
   if (input.version !== version) invalid('This backup version is unsupported.');
   const fileSources = new Map();
@@ -2115,21 +2549,22 @@ async function restoreWorkspace(input, draft, addedFiles, snapshotName) {
   }
   const rawSettings = object(snapshotName ? input.settings ?? {} : input.settings);
   const restoredPreset = rawSettings.themePreset ?? presetForLegacyTheme(rawSettings.theme ?? 'light');
+  const subjectRecord = item => {
+    const fields = subjectFields(item, null, { allowUploaded: true });
+    if (typeof item.coverImageData === 'string' || isUploadedCover(item.coverImage)) {
+      const nextStorage = randomUUID();
+      fileSources.set(nextStorage, {
+        storageName: item.coverImage,
+        fileData: item.coverImageData,
+        originalName: 'cover.img',
+      });
+      fields.coverImage = nextStorage;
+    }
+    return fields;
+  };
   const restored = {
     version,
-    subjects: importRecords(input.subjects, 'Subjects', item => {
-      const fields = subjectFields(item, null, { allowUploaded: true });
-      if (typeof item.coverImageData === 'string' || isUploadedCover(item.coverImage)) {
-        const nextStorage = randomUUID();
-        fileSources.set(nextStorage, {
-          storageName: item.coverImage,
-          fileData: item.coverImageData,
-          originalName: 'cover.img',
-        });
-        fields.coverImage = nextStorage;
-      }
-      return fields;
-    }),
+    subjects: importRecords(input.subjects, 'Subjects', subjectRecord),
     settings: settingsFields({
       ...defaultSettings(),
       ...rawSettings,
@@ -2181,6 +2616,8 @@ async function restoreWorkspace(input, draft, addedFiles, snapshotName) {
     if (type === 'file') fields.fileMeta = restoreFile(object(item.fileMeta));
     return fields;
   });
+  restored.trash = uniqueRecords(input.trash ?? [], 'Trash', item =>
+    trashEntryFields(item, { restoreFile, subjectRecord }));
   let total = 0;
   for (const metadata of storedFiles(restored)) {
     const source = fileSources.get(metadata.storageName);
@@ -2246,7 +2683,7 @@ app.use((error, _req, res, next) => {
     'entity.too.large': 'The request is too large.',
     ENOENT: 'The requested file is missing.',
   }[error.type ?? error.code] ?? (status >= 500 ? 'Study Desk could not complete this request.' : error.message);
-  res.status(status).json({ error: message });
+  res.status(status).json({ error: message, ...(error.reason ? { code: error.reason } : {}) });
 });
 
 const port = Number(process.env.PORT ?? 3000);
