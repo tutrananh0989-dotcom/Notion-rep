@@ -145,6 +145,6 @@ export function computeTodayGroups(data, today) {
   const active = data.tasks.filter(task => task.status !== 'Done');
   const overdue = sortTodayTasks(active.filter(task => task.deadline && task.deadline < today));
   const dueSoon = sortTodayTasks(active.filter(task => task.deadline && task.deadline >= today && task.deadline <= tomorrow));
-  const scheduledToday = sortTodayTasks(active.filter(task => task.startDate === today || task.status === 'In Progress'));
+  const scheduledToday = sortTodayTasks(active.filter(task => task.startDate === today || task.status === 'In Progress' || task.status === 'Needs Review'));
   return { today, tomorrow, pinnedIds, topThree, overdue, dueSoon, scheduledToday };
 }

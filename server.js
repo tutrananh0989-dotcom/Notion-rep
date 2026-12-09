@@ -11,7 +11,8 @@ import { exportSubjectMarkdown } from './subject-markdown.js';
 import { sequenceTasks } from './public/js/roadmap-order.js';
 import { methods, studyDate, youtubeId } from './public/js/study.js';
 import { capturedUrl, fileKind, maxTagLength, normalizeTag, readingStatuses } from './public/js/knowledge.js';
-import { calculateNextOccurrence, dayOfWeek, frequencies } from './public/js/planner.js';
+import { addDays, calculateNextOccurrence, dayOfWeek, frequencies } from './public/js/planner.js';
+import { deriveTemplateFromSubject, isValidStartHour, starterTemplates } from './public/js/execution-model.js';
 import {
   defaultStudyGoals, gradeReviewItem, isoWeekKey, isoWeekRange,
   maxReviewStage, reviewRefTypes, reviewResults, shiftIsoWeek,
@@ -24,7 +25,7 @@ const workspaceFile = path.join(dataDir, 'workspace.json');
 const maxFileSize = 25 * 1024 * 1024;
 const maxBackupFiles = 96 * 1024 * 1024;
 const version = 1;
-const statuses = ['Not Started', 'In Progress', 'Done'];
+const statuses = ['Not Started', 'In Progress', 'Needs Review', 'Done'];
 const priorities = ['Low', 'Medium', 'High'];
 const colors = ['sage', 'lavender', 'peach', 'sky', 'rose', 'gray'];
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
@@ -181,11 +182,63 @@ function recurrenceFields(value = null, fallbackDate = '') {
   return result;
 }
 
-function dailyPlanFields(data, tasks) {
-  const { topThreeTaskIds } = object(data);
+function timeBlockFields(input, workspace, { strict = true } = {}) {
+  const item = object(input);
+  let taskId = item.taskId == null || item.taskId === '' ? null : identifier(item.taskId, 'task ID');
+  const linkedTask = taskId ? workspace.tasks.find(task => task.id === taskId) : null;
+  if (taskId && !linkedTask) {
+    if (strict) invalid('Choose an existing task for this time block.');
+    taskId = null;
+  }
+  let subjectId = item.subjectId == null || item.subjectId === ''
+    ? (linkedTask?.subjectId ?? null)
+    : identifier(item.subjectId, 'subject ID');
+  if (subjectId && !workspace.subjects.some(subject => subject.id === subjectId)) {
+    if (strict) invalid('Choose an existing subject for this time block.');
+    subjectId = null;
+  }
+  const rawTitle = (item.title == null || (typeof item.title === 'string' && !item.title.trim())) && linkedTask
+    ? linkedTask.title
+    : item.title;
+  const title = string(rawTitle, 'Time block title', 160, true).trim();
+  if (!isValidStartHour(item.startHour)) {
+    invalid('Start hour must be between 0 and 23.5 in 30-minute increments.');
+  }
+  const durationMinutes = wholeNumber(item.durationMinutes, 5, 1440, 'Duration minutes');
+  if (item.startHour * 60 + durationMinutes > 24 * 60) {
+    invalid('Time block cannot extend past 24:00.');
+  }
+  return {
+    taskId,
+    title,
+    subjectId,
+    startHour: item.startHour,
+    durationMinutes,
+  };
+}
+
+function timeBlocksListFields(value = [], workspace, { strict = true } = {}) {
+  if (!Array.isArray(value)) invalid('Time blocks must be a list.');
+  if (value.length > 100) invalid('A daily plan can have up to 100 time blocks.');
+  const ids = new Set();
+  return value.map(entry => {
+    const item = object(entry);
+    const id = item.id == null ? randomUUID() : identifier(item.id, 'time block ID');
+    if (ids.has(id)) invalid('Duplicate time block ID.');
+    ids.add(id);
+    return { id, ...timeBlockFields(item, workspace, { strict }) };
+  }).sort((a, b) => a.startHour - b.startHour);
+}
+
+function dailyPlanFields(data, workspace, existing = { topThreeTaskIds: [], timeBlocks: [] }) {
+  const input = object(data);
+  if (input.topThreeTaskIds === undefined && input.timeBlocks === undefined) {
+    invalid('Top priorities or time blocks are required.');
+  }
+  const topThreeTaskIds = input.topThreeTaskIds === undefined ? (existing.topThreeTaskIds ?? []) : input.topThreeTaskIds;
   if (!Array.isArray(topThreeTaskIds)) invalid('Top priorities must be a list of task IDs.');
   if (topThreeTaskIds.length > 3) invalid('Choose up to 3 top priorities per day.');
-  const validIds = new Set(tasks.map(task => task.id));
+  const validIds = new Set(workspace.tasks.map(task => task.id));
   const seen = new Set();
   for (const id of topThreeTaskIds) {
     identifier(id, 'priority task ID');
@@ -193,34 +246,91 @@ function dailyPlanFields(data, tasks) {
     if (seen.has(id)) invalid('A task can be pinned only once per day.');
     seen.add(id);
   }
-  return { topThreeTaskIds: [...seen] };
+  const timeBlocks = input.timeBlocks === undefined
+    ? timeBlocksListFields(existing.timeBlocks ?? [], workspace, { strict: false })
+    : timeBlocksListFields(input.timeBlocks, workspace, { strict: true });
+  return { topThreeTaskIds: [...seen], timeBlocks };
 }
 
-function dailyPlansMapFields(input = {}, tasks) {
+function dailyPlansMapFields(input = {}, workspace) {
   const source = object(input);
-  const validIds = new Set(tasks.map(task => task.id));
+  const validIds = new Set(workspace.tasks.map(task => task.id));
   const plans = {};
   for (const [key, value] of Object.entries(source)) {
     const date = calendarDate(key, 'daily plan date');
     if (!date) invalid('Invalid daily plan date.');
     const plan = object(value);
-    if (!Array.isArray(plan.topThreeTaskIds)) invalid('Top priorities must be a list of task IDs.');
+    const rawTopThree = plan.topThreeTaskIds ?? [];
+    if (!Array.isArray(rawTopThree)) invalid('Top priorities must be a list of task IDs.');
     const seen = new Set();
-    for (const id of plan.topThreeTaskIds) {
+    for (const id of rawTopThree) {
       identifier(id, 'priority task ID');
       if (validIds.has(id) && !seen.has(id) && seen.size < 3) seen.add(id);
     }
-    plans[date] = { topThreeTaskIds: [...seen] };
+    const timeBlocks = timeBlocksListFields(plan.timeBlocks ?? [], workspace, { strict: false });
+    plans[date] = { topThreeTaskIds: [...seen], timeBlocks };
   }
   return plans;
 }
 
 function pruneDailyPlans(draft, taskIds) {
+  const subjectIds = new Set(draft.subjects.map(subject => subject.id));
   for (const plan of Object.values(draft.dailyPlans ?? {})) {
     if (Array.isArray(plan?.topThreeTaskIds)) {
       plan.topThreeTaskIds = plan.topThreeTaskIds.filter(taskId => taskIds.has(taskId));
     }
+    if (Array.isArray(plan?.timeBlocks)) {
+      plan.timeBlocks = plan.timeBlocks
+        .filter(block => !block.taskId || taskIds.has(block.taskId))
+        .map(block => ({
+          ...block,
+          subjectId: block.subjectId && subjectIds.has(block.subjectId) ? block.subjectId : null,
+        }));
+    } else if (plan && typeof plan === 'object') {
+      plan.timeBlocks = [];
+    }
   }
+}
+
+function milestoneFields(data, workspace, { strict = true } = {}) {
+  const item = object(data);
+  const title = string(item.title, 'Milestone title', 160, true).trim();
+  const targetDate = calendarDate(item.targetDate, 'target date');
+  if (!targetDate) invalid('Choose a target date.');
+  let subjectId = item.subjectId == null || item.subjectId === '' ? null : identifier(item.subjectId, 'subject');
+  const linkedSubject = subjectId ? workspace.subjects.find(subject => subject.id === subjectId) : null;
+  if (subjectId && !linkedSubject) {
+    if (strict) invalid('Choose an existing subject.');
+    subjectId = null;
+  }
+  const color = choice(item.color ?? linkedSubject?.color ?? 'sage', colors, 'milestone color');
+  return { title, targetDate, subjectId, color };
+}
+
+function templateTaskFields(data) {
+  const item = object(data);
+  const estimatedMinutes = item.estimatedMinutes === '' || item.estimatedMinutes == null
+    ? null
+    : wholeNumber(item.estimatedMinutes, 0, 100000, 'Estimated minutes');
+  return {
+    title: string(item.title, 'Template task title', 160, true).trim(),
+    priority: choice(item.priority ?? 'Medium', priorities, 'task priority'),
+    estimatedMinutes,
+    offsetDaysFromStart: wholeNumber(item.offsetDaysFromStart ?? 0, 0, 3650, 'Offset days from start'),
+  };
+}
+
+function templateFields(data) {
+  const item = object(data);
+  const rawTasks = item.defaultTasks ?? [];
+  if (!Array.isArray(rawTasks)) invalid('Template default tasks must be a list.');
+  if (rawTasks.length > 100) invalid('A template can have up to 100 default tasks.');
+  return {
+    name: string(item.name, 'Template name', 100, true).trim(),
+    icon: string(item.icon ?? 'book-open', 'Icon', 32).trim() || 'book-open',
+    defaultNotes: string(item.defaultNotes ?? '', 'Default notes', 100000),
+    defaultTasks: rawTasks.map(templateTaskFields),
+  };
 }
 
 function applyTaskRollover(task, completedDateInput) {
@@ -476,8 +586,8 @@ function fileName(value) {
 function emptyWorkspace() {
   return {
     version, workspaceId: randomUUID(), subjects: [], tasks: [], resources: [], inbox: [],
-    dailyPlans: {}, parkingLot: [], reviewQueue: [], weeklyReviews: [], settings: defaultSettings(),
-    roadmapOrder: [], focus: defaultFocus(), studySessions: [], retiredStudyTargets: [],
+    dailyPlans: {}, milestones: [], templates: starterTemplates(), parkingLot: [], reviewQueue: [], weeklyReviews: [],
+    settings: defaultSettings(), roadmapOrder: [], focus: defaultFocus(), studySessions: [], retiredStudyTargets: [],
   };
 }
 
@@ -527,8 +637,18 @@ function starterWorkspace(sample = false) {
   const result = { ...emptyWorkspace(), subjects, tasks };
   if (sample) {
     result.dailyPlans = {
-      [date(0)]: { topThreeTaskIds: [tasks[0].id, tasks[10].id, tasks[1].id] },
+      [date(0)]: {
+        topThreeTaskIds: [tasks[0].id, tasks[10].id, tasks[1].id],
+        timeBlocks: [
+          { id: randomUUID(), taskId: tasks[0].id, title: tasks[0].title, subjectId: tasks[0].subjectId, startHour: 9, durationMinutes: 90 },
+          { id: randomUUID(), taskId: tasks[10].id, title: tasks[10].title, subjectId: tasks[10].subjectId, startHour: 11, durationMinutes: 45 },
+        ],
+      },
     };
+    result.milestones = [
+      { id: randomUUID(), title: 'Data Structures Midterm Exam', targetDate: date(14), subjectId: subjects[0].id, color: 'sage' },
+      { id: randomUUID(), title: 'Research Paper Final Submission', targetDate: date(21), subjectId: subjects[2].id, color: 'peach' },
+    ];
     const readings = [
       ['Binary search tree visualizer', 'https://visualgo.net/en/bst', 'Practice', 'Trace a search before checking the animation.'],
       ['Typography guide', 'https://fonts.google.com/knowledge', 'Reference', 'Compare two typefaces at body and heading sizes.'],
@@ -688,9 +808,14 @@ const needsAmbientMigration = !workspace.settings?.ambientVolumes ||
 const needsGoalsMigration = !workspace.settings?.studyGoals ||
   typeof workspace.settings.studyGoals !== 'object' ||
   ['dailyMinutes', 'weeklyMinutes'].some(key => workspace.settings.studyGoals[key] == null);
+const needsDailyPlansMigration = workspace.dailyPlans == null ||
+  typeof workspace.dailyPlans !== 'object' ||
+  Array.isArray(workspace.dailyPlans) ||
+  Object.values(workspace.dailyPlans).some(plan =>
+    !plan || typeof plan !== 'object' || !Array.isArray(plan.topThreeTaskIds) || !Array.isArray(plan.timeBlocks));
 if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus == null || workspace.studySessions == null ||
-  workspace.inbox == null || workspace.dailyPlans == null || !Array.isArray(workspace.parkingLot) ||
-  !Array.isArray(workspace.reviewQueue) || !Array.isArray(workspace.weeklyReviews) ||
+  workspace.inbox == null || needsDailyPlansMigration || !Array.isArray(workspace.milestones) || !Array.isArray(workspace.templates) ||
+  !Array.isArray(workspace.parkingLot) || !Array.isArray(workspace.reviewQueue) || !Array.isArray(workspace.weeklyReviews) ||
   workspace.settings?.backupRetentionDays == null || workspace.settings.dailyCapacityMinutes == null || needsAmbientMigration || needsGoalsMigration ||
   [...workspace.tasks, ...workspace.resources].some(item => item.tags == null) ||
   workspace.tasks.some(item => !Array.isArray(item.subtasks) || item.recurrence === undefined) ||
@@ -701,7 +826,22 @@ if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus 
   workspace.focus ??= defaultFocus();
   workspace.studySessions ??= [];
   workspace.inbox ??= [];
-  workspace.dailyPlans ??= {};
+  workspace.dailyPlans = dailyPlansMapFields(
+    workspace.dailyPlans && typeof workspace.dailyPlans === 'object' && !Array.isArray(workspace.dailyPlans) ? workspace.dailyPlans : {},
+    workspace,
+  );
+  workspace.milestones = Array.isArray(workspace.milestones)
+    ? workspace.milestones.map(item => ({
+        id: item.id ?? randomUUID(),
+        ...milestoneFields(item, workspace, { strict: false }),
+      }))
+    : [];
+  workspace.templates = Array.isArray(workspace.templates)
+    ? workspace.templates.map(item => ({
+        id: item.id ?? randomUUID(),
+        ...templateFields(item),
+      }))
+    : starterTemplates();
   workspace.parkingLot = Array.isArray(workspace.parkingLot)
     ? workspace.parkingLot.map(item => ({
         id: item.id ?? randomUUID(),
@@ -1243,6 +1383,11 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
         for (const resource of draft.resources.filter(item => item.taskId === record.id)) {
           resource.subjectId = record.subjectId;
         }
+        for (const plan of Object.values(draft.dailyPlans ?? {})) {
+          for (const block of plan.timeBlocks ?? []) {
+            if (block.taskId === record.id) block.subjectId = record.subjectId;
+          }
+        }
       } else {
         Object.assign(record, changes);
       }
@@ -1263,6 +1408,9 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
         draft.tasks = draft.tasks.filter(item => item.subjectId !== id);
         draft.resources = draft.resources.filter(item => item.subjectId !== id);
         draft.reviewQueue = draft.reviewQueue.filter(item => item.subjectId !== id);
+        for (const milestone of draft.milestones ?? []) {
+          if (milestone.subjectId === id) milestone.subjectId = null;
+        }
       } else {
         retireStudyTarget(draft, record.subjectId, id);
         draft.resources = draft.resources.filter(item => item.taskId !== id);
@@ -1421,20 +1569,179 @@ app.get('/api/daily-plans', (_req, res) => res.json(workspace.dailyPlans));
 app.get('/api/daily-plans/:date', (req, res) => {
   const date = calendarDate(req.params.date, 'daily plan date');
   if (!date) invalid('Invalid daily plan date.');
-  res.json({ date, ...(workspace.dailyPlans[date] ?? { topThreeTaskIds: [] }) });
+  const plan = workspace.dailyPlans[date];
+  res.json({
+    date,
+    topThreeTaskIds: plan?.topThreeTaskIds ?? [],
+    timeBlocks: plan?.timeBlocks ?? [],
+  });
 });
 const saveDailyPlan = async (req, res) => {
   const date = calendarDate(req.params.date, 'daily plan date');
   if (!date) invalid('Invalid daily plan date.');
   const body = object(req.body);
   const plan = await update(draft => {
-    const entry = dailyPlanFields(body, draft.tasks);
+    const entry = dailyPlanFields(body, draft, draft.dailyPlans[date]);
     draft.dailyPlans[date] = entry;
     return { date, ...entry };
   });
   res.json(plan);
 };
 app.route('/api/daily-plans/:date').put(saveDailyPlan).patch(saveDailyPlan);
+
+app.get('/api/daily-plans/:date/time-blocks', (req, res) => {
+  const date = calendarDate(req.params.date, 'daily plan date');
+  if (!date) invalid('Invalid daily plan date.');
+  res.json(workspace.dailyPlans[date]?.timeBlocks ?? []);
+});
+app.post('/api/daily-plans/:date/time-blocks', async (req, res) => {
+  const date = calendarDate(req.params.date, 'daily plan date');
+  if (!date) invalid('Invalid daily plan date.');
+  const body = object(req.body);
+  const block = await update(draft => {
+    const plan = draft.dailyPlans[date] ??= { topThreeTaskIds: [], timeBlocks: [] };
+    plan.timeBlocks ??= [];
+    if (plan.timeBlocks.length >= 100) invalid('A daily plan can have up to 100 time blocks.');
+    const record = { id: randomUUID(), ...timeBlockFields(body, draft) };
+    plan.timeBlocks.push(record);
+    plan.timeBlocks.sort((a, b) => a.startHour - b.startHour);
+    return record;
+  });
+  res.status(201).json(block);
+});
+const editTimeBlock = async (req, res) => {
+  const date = calendarDate(req.params.date, 'daily plan date');
+  if (!date) invalid('Invalid daily plan date.');
+  const body = object(req.body);
+  const block = await update(draft => {
+    const plan = draft.dailyPlans[date];
+    if (!plan || !Array.isArray(plan.timeBlocks)) throw new RequestError(404, 'This item could not be found.');
+    const record = find(plan.timeBlocks, req.params.blockId);
+    const merged = { ...(req.method === 'PATCH' ? record : {}), ...body };
+    Object.assign(record, timeBlockFields(merged, draft));
+    plan.timeBlocks.sort((a, b) => a.startHour - b.startHour);
+    return record;
+  });
+  res.json(block);
+};
+app.route('/api/daily-plans/:date/time-blocks/:blockId').patch(editTimeBlock).put(editTimeBlock).delete(async (req, res) => {
+  const date = calendarDate(req.params.date, 'daily plan date');
+  if (!date) invalid('Invalid daily plan date.');
+  await update(draft => {
+    const plan = draft.dailyPlans[date];
+    if (!plan || !Array.isArray(plan.timeBlocks)) throw new RequestError(404, 'This item could not be found.');
+    const record = find(plan.timeBlocks, req.params.blockId);
+    plan.timeBlocks.splice(plan.timeBlocks.indexOf(record), 1);
+  });
+  res.sendStatus(204);
+});
+
+app.get('/api/milestones', (_req, res) => res.json(workspace.milestones));
+app.get('/api/milestones/:id', (req, res) => res.json(find(workspace.milestones, req.params.id)));
+app.post('/api/milestones', async (req, res) => {
+  const body = object(req.body);
+  const item = await update(draft => {
+    const record = { id: randomUUID(), ...milestoneFields(body, draft) };
+    draft.milestones.push(record);
+    return record;
+  });
+  res.status(201).json(item);
+});
+const editMilestone = async (req, res) => {
+  const body = object(req.body);
+  const item = await update(draft => {
+    const record = find(draft.milestones, req.params.id);
+    Object.assign(record, milestoneFields({ ...(req.method === 'PATCH' ? record : {}), ...body }, draft));
+    return record;
+  });
+  res.json(item);
+};
+app.route('/api/milestones/:id').patch(editMilestone).put(editMilestone).delete(async (req, res) => {
+  await update(draft => {
+    const record = find(draft.milestones, req.params.id);
+    draft.milestones.splice(draft.milestones.indexOf(record), 1);
+  });
+  res.sendStatus(204);
+});
+
+app.get('/api/templates', (_req, res) => res.json(workspace.templates));
+app.get('/api/templates/:id', (req, res) => res.json(find(workspace.templates, req.params.id)));
+app.post('/api/templates', async (req, res) => {
+  const body = object(req.body);
+  const item = await update(draft => {
+    const record = { id: randomUUID(), ...templateFields(body) };
+    draft.templates.push(record);
+    return record;
+  });
+  res.status(201).json(item);
+});
+app.post('/api/templates/from-subject/:subjectId', async (req, res) => {
+  const body = req.body == null ? {} : object(req.body);
+  const item = await update(draft => {
+    const subject = find(draft.subjects, req.params.subjectId);
+    const derived = deriveTemplateFromSubject(subject, draft.tasks, draft.roadmapOrder);
+    const fields = templateFields({
+      ...derived,
+      ...(body.name !== undefined ? { name: body.name } : {}),
+      ...(body.icon !== undefined ? { icon: body.icon } : {}),
+    });
+    const record = { id: randomUUID(), ...fields };
+    draft.templates.push(record);
+    return record;
+  });
+  res.status(201).json(item);
+});
+const editTemplate = async (req, res) => {
+  const body = object(req.body);
+  const item = await update(draft => {
+    const record = find(draft.templates, req.params.id);
+    Object.assign(record, templateFields({ ...(req.method === 'PATCH' ? record : {}), ...body }));
+    return record;
+  });
+  res.json(item);
+};
+app.route('/api/templates/:id').patch(editTemplate).put(editTemplate).delete(async (req, res) => {
+  await update(draft => {
+    const record = find(draft.templates, req.params.id);
+    draft.templates.splice(draft.templates.indexOf(record), 1);
+  });
+  res.sendStatus(204);
+});
+
+app.post('/api/subjects/from-template', async (req, res) => {
+  const body = object(req.body);
+  const result = await update(draft => {
+    const template = find(draft.templates, body.templateId);
+    const baseDate = body.startDate == null || body.startDate === ''
+      ? studyDate()
+      : calendarDate(body.startDate, 'start date');
+    if (!baseDate) invalid('Invalid start date.');
+    const subject = newRecord(subjectFields({
+      name: body.name ?? template.name,
+      icon: body.icon ?? template.icon,
+      color: body.color ?? 'sage',
+      description: body.description ?? '',
+      notes: body.notes ?? template.defaultNotes,
+    }));
+    draft.subjects.push(subject);
+    const tasks = template.defaultTasks.map(defaultTask => {
+      const deadline = addDays(baseDate, defaultTask.offsetDaysFromStart);
+      const task = newRecord(taskFields({
+        subjectId: subject.id,
+        title: defaultTask.title,
+        status: 'Not Started',
+        priority: defaultTask.priority,
+        estimatedMinutes: defaultTask.estimatedMinutes,
+        startDate: baseDate,
+        deadline,
+      }, draft));
+      addTask(draft, task);
+      return task;
+    });
+    return { subject, tasks };
+  });
+  res.status(201).json(result);
+});
 
 app.post('/api/tasks/:id/subtasks', async (req, res) => {
   const body = object(req.body);
@@ -1685,7 +1992,12 @@ async function restoreWorkspace(input, draft, addedFiles, snapshotName) {
     ...taskFields(item, restored),
     ...(item.completedAt ? { completedAt: timestamp(item.completedAt) } : {}),
   }));
-  restored.dailyPlans = dailyPlansMapFields(input.dailyPlans ?? {}, restored.tasks);
+  restored.dailyPlans = dailyPlansMapFields(input.dailyPlans ?? {}, restored);
+  restored.milestones = uniqueRecords(input.milestones ?? [], 'Milestones', item =>
+    milestoneFields(item, restored, { strict: false }));
+  restored.templates = input.templates === undefined
+    ? starterTemplates()
+    : uniqueRecords(input.templates, 'Templates', templateFields);
   restored.parkingLot = importRecords(input.parkingLot ?? [], 'Parking lot', parkingLotFields);
   restored.roadmapOrder = input.roadmapOrder ?? [];
   roadmapIds(restored.roadmapOrder, restored.tasks);

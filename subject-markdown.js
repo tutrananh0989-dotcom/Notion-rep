@@ -16,7 +16,7 @@ export function exportSubjectMarkdown(subject, workspace) {
     'Exported: ' + new Date().toISOString(), '',
     'Completion: ' + completed + ' of ' + tasks.length + ' tasks (' + percent + '%)', '',
     '## Notes', '', subject.notes || 'No notes.', '', '## Tasks & Roadmap'];
-  for (const status of ['In Progress', 'Not Started', 'Done']) {
+  for (const status of ['In Progress', 'Needs Review', 'Not Started', 'Done']) {
     lines.push('', '### ' + status, '');
     const group = tasks.filter(task => task.status === status);
     if (!group.length) lines.push('No tasks.');

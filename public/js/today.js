@@ -1,6 +1,7 @@
 import {
   computeTodayGroups, computeWorkloadRadar, dayOfWeek, isRecurring, shortWeekdays, subtaskStats, taskDailyMinutes,
 } from './planner.js';
+import { scheduleView } from './schedule.js';
 import { durationLabel } from './study.js';
 import {
   action, colors, dateKey, dueLabel, empty, formatDay, html, icon, iconAction, option,
@@ -253,7 +254,10 @@ export function todayActionCount(data) {
 
 export function todayPage(data, uiState = {}) {
   const today = dateKey();
+  const tab = uiState.todayTab === 'schedule' ? 'schedule' : 'overview';
   const formattedDate = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date());
+  const todayBlocks = data.dailyPlans?.[today]?.timeBlocks ?? [];
+  const scheduledMins = todayBlocks.reduce((sum, block) => sum + block.durationMinutes, 0);
   const controls = data.subjects.length ? action('New task', 'new-task', { glyph: 'plus', style: 'primary' }) : '';
   const heading = '<div class="page-heading"><div class="page-heading-copy"><span class="page-icon tone-sage">' +
     icon('calendar-check') + '</span><div><h1>Today</h1><p>' + html(formattedDate) +
@@ -262,6 +266,18 @@ export function todayPage(data, uiState = {}) {
   if (!data.subjects.length) {
     return heading + empty('book-open', 'Create a subject first', 'Add a subject and tasks to build your daily execution plan.',
       action('New subject', 'new-subject', { glyph: 'plus', style: 'primary' }));
+  }
+
+  const tabs = '<nav class="tabs today-tabs" aria-label="Today views">' +
+    '<a href="#/today"' + (tab === 'overview' ? ' aria-current="page"' : '') + '>' +
+      icon('calendar-check') + '<span>Execution Overview</span></a>' +
+    '<a href="#/today/schedule"' + (tab === 'schedule' ? ' aria-current="page"' : '') + '>' +
+      icon('calendar-clock') + '<span>Hourly Schedule</span>' +
+      (todayBlocks.length ? '<span class="today-group-count">' + todayBlocks.length + '</span>' : '') + '</a>' +
+  '</nav>';
+
+  if (tab === 'schedule') {
+    return heading + tabs + scheduleView(data, uiState);
   }
 
   const subjects = new Map(data.subjects.map(item => [item.id, item]));
@@ -277,7 +293,7 @@ export function todayPage(data, uiState = {}) {
     const radarDays = computeWorkloadRadar(data.tasks, today, data.settings?.dailyCapacityMinutes ?? 240, 7);
     const dayEntry = radarDays.find(item => item.date === selectedDay);
     const dayTasks = dayEntry ? dayEntry.items.map(item => item.task) : [];
-    return heading + radar +
+    return heading + tabs + radar +
       '<section class="today-section" aria-labelledby="today-radar-filter-heading">' +
       '<div class="section-heading"><h2 id="today-radar-filter-heading">Workload for ' + html(formatDay(selectedDay)) +
       ' <span class="today-group-count">' + dayTasks.length + '</span></h2>' +
@@ -288,7 +304,20 @@ export function todayPage(data, uiState = {}) {
       '</section>';
   }
 
+  const scheduleBanner = '<div class="today-schedule-callout study-panel">' +
+    '<div class="today-schedule-callout-copy">' +
+      '<span class="today-section-icon tone-sky">' + icon('calendar-clock') + '</span>' +
+      '<div><strong>Daily Time Blocking</strong>' +
+      '<p class="study-muted">' + (todayBlocks.length
+        ? todayBlocks.length + (todayBlocks.length === 1 ? ' time block' : ' time blocks') + ' (' + html(durationLabel(scheduledMins)) + ') scheduled on today’s hourly grid.'
+        : 'Drag tasks onto the 06:00–23:00 timeline to map out your day in 30-minute blocks.') + '</p></div>' +
+    '</div>' +
+    '<a class="button" href="#/today/schedule">' + icon('calendar-clock') + '<span>Open Hourly Schedule</span></a>' +
+  '</div>';
+
   return heading +
+    tabs +
+    scheduleBanner +
     radar +
     topThreeSection(data, groups, subjects, uiState) +
     taskGroupSection('today-overdue-heading', 'Overdue', 'Active tasks whose deadline has passed.', 'circle-alert', 'rose',

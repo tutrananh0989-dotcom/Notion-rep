@@ -358,7 +358,7 @@ test('dailyPlans, capacity settings, subtasks, and recurring task rollover persi
   await api('PUT', '/daily-plans/2026-12-09', 400, { topThreeTaskIds: [t1.id, t1.id] });
   await api('PUT', '/daily-plans/2026-12-09', 400, { topThreeTaskIds: ['missing-task'] });
   const plan = await api('PUT', '/daily-plans/2026-12-09', 200, { topThreeTaskIds: [t1.id, t2.id, t3.id] });
-  assert.deepEqual(plan, { date: '2026-12-09', topThreeTaskIds: [t1.id, t2.id, t3.id] });
+  assert.deepEqual(plan, { date: '2026-12-09', topThreeTaskIds: [t1.id, t2.id, t3.id], timeBlocks: [] });
   assert.deepEqual(await api('GET', '/daily-plans/2026-12-09', 200), plan);
   await api('DELETE', '/tasks/' + t2.id, 204);
   assert.deepEqual((await api('GET', '/daily-plans/2026-12-09', 200)).topThreeTaskIds, [t1.id, t3.id]);
@@ -638,4 +638,139 @@ test('Quick Recall grades persist across restart and both restore paths while no
   const markdown = await (await fetch(origin + '/api/subjects/' + subject.id + '/export-md')).text();
   assert.ok(markdown.includes('## Notes\n\n' + notes));
   await api('PATCH', '/subjects/' + subject.id, 400, { flashcardStats: { invalid: {} } });
+});
+
+test('Visual Scheduling & Execution Suite: timeBlocks, Needs Review Kanban status, milestones, and templates migrate and persist atomically', async () => {
+  await api('POST', '/workspace/reset', 200, { confirm: true });
+
+  // Simulate legacy workspace.json missing milestones, templates, and dailyPlans[date].timeBlocks
+  const pathToWorkspace = path.join(directory, 'workspace.json');
+  const subject = await api('POST', '/subjects', 201, { name: 'Algorithms', color: 'sage', notes: '# Lecture 1' });
+  const task1 = await api('POST', '/tasks', 201, {
+    subjectId: subject.id,
+    title: 'Implement Dijkstra',
+    priority: 'High',
+    estimatedMinutes: 90,
+    startDate: '2026-12-09',
+    deadline: '2026-12-12',
+  });
+  const task2 = await api('POST', '/tasks', 201, {
+    subjectId: subject.id,
+    title: 'Proof of correctness',
+    priority: 'Medium',
+    estimatedMinutes: 60,
+    startDate: '2026-12-12',
+    deadline: '2026-12-16',
+  });
+
+  const legacy = JSON.parse(await readFile(pathToWorkspace, 'utf8'));
+  delete legacy.milestones;
+  delete legacy.templates;
+  legacy.dailyPlans = { '2026-12-09': { topThreeTaskIds: [task1.id] } };
+  await stopServer();
+  await writeFile(pathToWorkspace, JSON.stringify(legacy));
+  await startServer();
+
+  const migrated = await api('GET', '/workspace', 200);
+  assert.deepEqual(migrated.milestones, []);
+  assert.equal(migrated.templates.length, 2);
+  assert.deepEqual(migrated.templates.map(t => t.name), ['University Course', 'Personal Project']);
+  assert.deepEqual(migrated.dailyPlans['2026-12-09'], {
+    topThreeTaskIds: [task1.id],
+    timeBlocks: [],
+  });
+
+  // Feature 1: Daily Time Blocking CRUD & validation
+  await api('POST', '/daily-plans/2026-12-09/time-blocks', 400, { title: 'Bad slot', startHour: 9.25, durationMinutes: 60 });
+  await api('POST', '/daily-plans/2026-12-09/time-blocks', 400, { title: 'Past midnight', startHour: 23.5, durationMinutes: 60 });
+  const tbTask = await api('POST', '/daily-plans/2026-12-09/time-blocks', 201, {
+    taskId: task1.id,
+    startHour: 9.5,
+    durationMinutes: 90,
+  });
+  assert.equal(tbTask.title, 'Implement Dijkstra');
+  assert.equal(tbTask.subjectId, subject.id);
+  assert.equal(tbTask.startHour, 9.5);
+  assert.equal(tbTask.durationMinutes, 90);
+
+  const tbCustom = await api('POST', '/daily-plans/2026-12-09/time-blocks', 201, {
+    title: 'Office Hours',
+    subjectId: subject.id,
+    startHour: 14,
+    durationMinutes: 60,
+  });
+  assert.equal(tbCustom.taskId, null);
+
+  // Updating Top 3 Priorities preserves existing timeBlocks
+  const updatedPlan = await api('PUT', '/daily-plans/2026-12-09', 200, { topThreeTaskIds: [task1.id, task2.id] });
+  assert.equal(updatedPlan.timeBlocks.length, 2);
+
+  // Rescheduling & resizing a block
+  const resized = await api('PATCH', '/daily-plans/2026-12-09/time-blocks/' + tbTask.id, 200, {
+    startHour: 10,
+    durationMinutes: 120,
+  });
+  assert.equal(resized.startHour, 10);
+  assert.equal(resized.durationMinutes, 120);
+
+  // Deleting a time block keeps the underlying task intact
+  await api('DELETE', '/daily-plans/2026-12-09/time-blocks/' + tbTask.id, 204);
+  const stillExists = await api('GET', '/tasks/' + task1.id, 200);
+  assert.equal(stillExists.title, 'Implement Dijkstra');
+  assert.equal((await api('GET', '/daily-plans/2026-12-09/time-blocks', 200)).length, 1);
+
+  // Feature 2: Kanban "Needs Review" status support
+  const needsReview = await api('PATCH', '/tasks/' + task1.id, 200, { status: 'Needs Review' });
+  assert.equal(needsReview.status, 'Needs Review');
+  const md = await (await fetch(origin + '/api/subjects/' + subject.id + '/export-md')).text();
+  assert.match(md, /### Needs Review[\s\S]+Implement Dijkstra/);
+
+  // Feature 3: Milestones CRUD & subject unlinking
+  await api('POST', '/milestones', 400, { title: 'Missing date' });
+  const milestone = await api('POST', '/milestones', 201, {
+    title: 'Algorithms Final Exam',
+    targetDate: '2026-12-23',
+    subjectId: subject.id,
+  });
+  assert.equal(milestone.color, 'sage');
+  const editedMilestone = await api('PATCH', '/milestones/' + milestone.id, 200, {
+    title: 'Algorithms Comprehensive Final',
+    color: 'lavender',
+  });
+  assert.equal(editedMilestone.color, 'lavender');
+
+  // Feature 4: Save existing Subject as Template & Create Subject from Template
+  const savedTemplate = await api('POST', '/templates/from-subject/' + subject.id, 201, {});
+  assert.equal(savedTemplate.name, 'Algorithms Template');
+  assert.equal(savedTemplate.defaultNotes, '# Lecture 1');
+  assert.equal(savedTemplate.defaultTasks.length, 2);
+  assert.equal(savedTemplate.defaultTasks[0].offsetDaysFromStart, 3);
+  assert.equal(savedTemplate.defaultTasks[1].offsetDaysFromStart, 7);
+
+  const fromTemplate = await api('POST', '/subjects/from-template', 201, {
+    templateId: savedTemplate.id,
+    name: 'Advanced Algorithms',
+    color: 'sky',
+    startDate: '2026-12-10',
+  });
+  assert.equal(fromTemplate.subject.name, 'Advanced Algorithms');
+  assert.equal(fromTemplate.subject.notes, '# Lecture 1');
+  assert.equal(fromTemplate.tasks.length, 2);
+  assert.equal(fromTemplate.tasks[0].deadline, '2026-12-13');
+  assert.equal(fromTemplate.tasks[1].deadline, '2026-12-17');
+
+  // Portable backup export & import preserves timeBlocks, Needs Review, milestones, and templates
+  const backup = await api('GET', '/export', 200);
+  const restored = await api('POST', '/import', 200, backup);
+  assert.equal(restored.dailyPlans['2026-12-09'].timeBlocks.length, 1);
+  assert.equal(restored.tasks.find(t => t.id === task1.id).status, 'Needs Review');
+  assert.equal(restored.milestones.length, 1);
+  assert.equal(restored.templates.length, 3);
+
+  // Deleting linked subject unlinks milestone without deleting the milestone
+  await api('DELETE', '/subjects/' + subject.id, 204);
+  const unlinkedMilestone = await api('GET', '/milestones/' + milestone.id, 200);
+  assert.equal(unlinkedMilestone.subjectId, null);
+  await api('DELETE', '/milestones/' + milestone.id, 204);
+  assert.deepEqual(await api('GET', '/milestones', 200), []);
 });

@@ -2,6 +2,7 @@ import { html, icon, refreshIcons, subjectUrl } from './ui.js';
 
 const views = [
   ['Dashboard', '#/', 'layout-dashboard'], ['Today', '#/today', 'calendar-check'],
+  ['Today · Hourly Schedule', '#/today/schedule', 'calendar-clock'],
   ['All Tasks', '#/tasks', 'list-todo'], ['Roadmap', '#/roadmap', 'route'],
   ['Focus Studio', '#/focus', 'timer'], ['Review Queue', '#/review', 'brain'],
   ['Analytics & Heatmap', '#/analytics', 'chart-no-axes-column'],

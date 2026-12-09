@@ -2,14 +2,18 @@ import { exportBackup, importBackup, request } from './api.js';
 import { createAnalytics } from './analytics.js';
 import { setupCommands } from './commands.js';
 import { createFocusStudio } from './focus.js';
-import { importForm, materialForm, openEditor, parseTaskForm, subjectForm, taskForm } from './forms.js';
+import { closeEditor, importForm, materialForm, openEditor, parseTaskForm, subjectForm, taskForm } from './forms.js';
 import { captureBar, createInbox, inboxPage } from './inbox.js';
+import { createKanbanController, kanbanBoard } from './kanban.js';
 import { normalizeTag, readingStatuses } from './knowledge.js';
 import { tagCounts, tagEditor } from './knowledge-ui.js';
+import { milestoneForm, milestonesManagerMarkup } from './milestones.js';
 import { createPreview } from './preview.js';
 import { createNoteStudio } from './note-studio.js';
 import { createReviewActions, dueReviewCount, reviewPage } from './review.js';
 import { roadmapDrawer, roadmapDrawerMeta, roadmapPage, roadmapTasks } from './roadmap.js';
+import { createScheduleController } from './schedule.js';
+import { createTemplatesController } from './templates.js';
 import { subtaskManager, todayActionCount, todayPage } from './today.js';
 import { action, dateKey, empty, hideToast, html, icon, iconAction, notify, refreshIcons, subjectMark, subjectUrl } from './ui.js';
 import { allTasks, backupRows, dashboard, materialList, settingsPage, subjectPage, tagsPage, taskList, taskPage } from './views.js';
@@ -22,9 +26,18 @@ const themeButton = document.querySelector('#theme-toggle');
 const sidebarButton = document.querySelector('.sidebar-toggle');
 const drawer = document.querySelector('#roadmap-drawer');
 const mobile = matchMedia('(max-width: 900px)');
-const filters = { search: '', status: '', priority: '', readingStatus: '' };
+const filters = { search: '', status: '', priority: '', readingStatus: '', kanbanSubjectId: '' };
 const expandedSubtasks = new Set();
-const uiState = { expandedSubtasks, editingSubtaskId: '', todayRadarDay: '', editingCapacity: false };
+const uiState = {
+  expandedSubtasks,
+  editingSubtaskId: '',
+  todayRadarDay: '',
+  editingCapacity: false,
+  todayTab: 'overview',
+  scheduleDate: '',
+  globalTaskView: 'list',
+  subjectTaskView: 'list',
+};
 const roadmap = {
   subjectId: '', mode: 'auto', view: 'timeline', scale: 'week', adding: false,
   selectedDay: '', expandedSubtasks, editingSubtaskId: '', editingCapacity: false,
@@ -44,11 +57,21 @@ const preview = createPreview({ main, getData: () => data, mutate });
 const studio = createNoteStudio({ getData: () => data, mutate, flushSplit: preview.flush });
 const inboxActions = createInbox({ getData: () => data, mutate, openSubjectForm: editSubject, flushNotes: preview.flush });
 const reviewActions = createReviewActions({ getData: () => data, mutate, notify, openSubjectForm: editSubject });
+const schedule = createScheduleController({
+  main, getData: () => data, uiState, mutate, notify, render, startTaskFocus, startSubjectFocus,
+});
+createKanbanController({ main, getData: () => data, mutate, notify });
+const templates = createTemplatesController({
+  getData: () => data, mutate, notify, openBlankSubject: () => editSubject(),
+});
 const workspaceChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('study-desk.workspace') : null;
 workspaceChanges?.addEventListener('message', () => load());
 
 function route() {
   const [section, id, tab, materialId, mode] = location.hash.slice(1).split('/').filter(Boolean);
+  if (section === 'today') {
+    return { section: 'today', todayTab: id === 'schedule' ? 'schedule' : 'overview' };
+  }
   if (section === 'subjects') {
     return { section, id, tab: ['notes', 'materials'].includes(tab) ? tab : 'tasks', materialId, preview: mode === 'preview' };
   }
@@ -57,7 +80,7 @@ function route() {
     catch { return { section, tag: '' }; }
   }
   if (section === 'tasks' && id) return { section: 'task', id };
-  if (['today', 'tasks', 'roadmap', 'focus', 'review', 'analytics', 'settings', 'inbox'].includes(section)) return { section };
+  if (['tasks', 'roadmap', 'focus', 'review', 'analytics', 'settings', 'inbox'].includes(section)) return { section };
   return { section: 'dashboard' };
 }
 
@@ -139,13 +162,14 @@ function render() {
   roadmap.editingCapacity = uiState.editingCapacity;
   switch (current.section) {
     case 'today':
-      crumbs = [['Today']];
+      uiState.todayTab = current.todayTab || 'overview';
+      crumbs = uiState.todayTab === 'schedule' ? [['Today', '#/today'], ['Hourly Schedule']] : [['Today']];
       content = todayPage(data, uiState);
       break;
     case 'subjects':
       crumbs = [[subject?.name || 'Subject']];
       split = current.preview && data.resources.find(item => item.id === current.materialId && item.subjectId === current.id && item.type === 'file');
-      content = subject && subjectPage(data, subject, current.tab, filters, split, uiState);
+      content = subject && subjectPage(data, subject, current.tab, filters, split, uiState, roadmap);
       break;
     case 'inbox':
       crumbs = [['Inbox']];
@@ -163,8 +187,9 @@ function render() {
       break;
     }
     case 'tasks':
+      if (roadmap.subjectId && !data.subjects.some(item => item.id === roadmap.subjectId)) roadmap.subjectId = '';
       crumbs = [['All Tasks']];
-      content = allTasks(data, filters, uiState);
+      content = allTasks(data, filters, uiState, roadmap);
       break;
     case 'roadmap':
       if (roadmap.subjectId && !data.subjects.some(item => item.id === roadmap.subjectId)) roadmap.subjectId = '';
@@ -196,6 +221,7 @@ function render() {
   const selector = focusSelector(active);
   const previousChart = main.querySelector('#roadmap-gantt');
   const chartScroll = previousChart?.scrollLeft;
+  const previousScheduleScroll = main.querySelector('.schedule-grid-scroll')?.scrollTop;
   const previousQuickAdd = main.querySelector('#roadmap-quick-add');
   const sameWorkspace = main.dataset.workspaceId === data.workspaceId;
   const captureDraft = sameWorkspace ? main.querySelector('#capture-content')?.value : undefined;
@@ -243,6 +269,17 @@ function render() {
   focus.activate(title);
   const chart = main.querySelector('#roadmap-gantt');
   if (chart && previousChart?.dataset.scrollKey === chart.dataset.scrollKey) chart.scrollLeft = chartScroll;
+  const scheduleScroll = main.querySelector('.schedule-grid-scroll');
+  if (scheduleScroll) {
+    if (previousScheduleScroll !== undefined) {
+      scheduleScroll.scrollTop = previousScheduleScroll;
+    } else {
+      const activeDay = uiState.scheduleDate || dateKey();
+      const firstBlockHour = data.dailyPlans?.[activeDay]?.timeBlocks?.[0]?.startHour;
+      const targetHour = firstBlockHour ?? Math.max(8, Math.min(20, new Date().getHours() - 1));
+      scheduleScroll.scrollTop = Math.max(0, (targetHour - 6) * 56 - 20);
+    }
+  }
   const quickAdd = main.querySelector('#roadmap-quick-add');
   if (quickAdd && previousQuickAdd) {
     for (const [name, value] of new FormData(previousQuickAdd)) {
@@ -330,10 +367,11 @@ function editSubject(subject) {
   });
 }
 
-function editTask(task, subjectId) {
+function editTask(task, subjectId, defaults = {}) {
   if (!data.subjects.length) return editSubject();
   openEditor({
-    title: task ? 'Edit task' : 'New task', content: taskForm(data.subjects, task ?? { subjectId }),
+    title: task ? 'Edit task' : 'New task',
+    content: taskForm(data.subjects, task ?? { subjectId, ...defaults }),
     submit: task ? 'Save changes' : 'Create task',
     deleteAction: task && (() => confirmDelete('tasks', task)),
     onSubmit: form => {
@@ -355,6 +393,42 @@ function editTask(task, subjectId) {
         }
       });
     },
+  });
+}
+
+function editMilestone(milestone) {
+  closeEditor();
+  openEditor({
+    title: milestone ? 'Edit milestone' : 'New milestone',
+    content: milestoneForm(data.subjects, milestone),
+    submit: milestone ? 'Save changes' : 'Pin milestone',
+    deleteAction: milestone && (() => confirmDeleteMilestone(milestone)),
+    onSubmit: form => {
+      const fields = Object.fromEntries(form);
+      if (!fields.subjectId) fields.subjectId = null;
+      return save('milestones', milestone?.id, fields, milestone ? 'Milestone updated.' : 'Milestone pinned to Dashboard.');
+    },
+  });
+}
+
+function confirmDeleteMilestone(milestone) {
+  closeEditor();
+  openEditor({
+    title: 'Delete milestone?',
+    danger: true,
+    submit: 'Delete milestone',
+    content: '<p class="dialog-note full-field">Remove milestone <strong>' + html(milestone.title) + '</strong> from your workspace?</p>',
+    onSubmit: () => mutate(() => request('/milestones/' + milestone.id, { method: 'DELETE' }), 'Milestone deleted.'),
+  });
+}
+
+function manageMilestones() {
+  closeEditor();
+  openEditor({
+    title: 'Manage Milestones',
+    content: milestonesManagerMarkup(data),
+    submit: 'Done',
+    onSubmit: () => Promise.resolve(),
   });
 }
 
@@ -470,7 +544,13 @@ function filterTasks() {
   const list = document.querySelector('#task-list');
   if (!list) return;
   const current = route();
-  list.innerHTML = taskList(data, filters, current.section === 'subjects' ? current.id : undefined, uiState);
+  const isSubject = current.section === 'subjects';
+  const viewMode = isSubject ? (uiState.subjectTaskView || 'list') : (uiState.globalTaskView || 'list');
+  if (viewMode === 'kanban') {
+    list.innerHTML = kanbanBoard(data, filters, isSubject ? current.id : '');
+  } else {
+    list.innerHTML = taskList(data, filters, isSubject ? current.id : undefined, uiState);
+  }
   refreshIcons();
 }
 
@@ -537,7 +617,8 @@ function drawerAttachmentButton() {
 }
 
 function moveRoadmapTask(id, { offset, anchor, after }) {
-  const { subjectId } = roadmap;
+  const current = route();
+  const subjectId = current.section === 'subjects' ? current.id : roadmap.subjectId;
   if (roadmap.mode !== 'manual') return;
   const focus = document.activeElement;
   return mutate(() => {
@@ -608,11 +689,31 @@ function startTaskFocus(taskId) {
   }
 }
 
+function startSubjectFocus(subjectId, blockLabel = '') {
+  const subject = data.subjects.find(item => item.id === subjectId);
+  if (!subject) return;
+  if (drawer.open) drawer.close();
+  const selected = focus.selectTarget(subject.id, '');
+  if (location.hash !== '#/focus') {
+    location.hash = '#/focus';
+  } else {
+    focus.render();
+  }
+  setTimeout(() => document.querySelector('#focus-primary')?.focus(), 0);
+  if (selected) {
+    notify('Focus Studio ready for "' + (blockLabel || subject.name) + '".');
+  } else {
+    notify('A focus session is already active. Reset timer to switch targets.');
+  }
+}
+
 const actions = {
   ...focus.actions,
   ...analytics.actions,
   ...inboxActions,
   ...reviewActions,
+  ...schedule.actions,
+  ...templates.actions,
   reload: load,
   sidebar: () => {
     if (mobile.matches) {
@@ -634,9 +735,38 @@ const actions = {
     }
   },
   'restore-snapshot': restoreSnapshot,
-  'new-subject': () => editSubject(),
+  'new-subject': (_id, button) => button ? templates.openNewSubjectDropdown(button) : editSubject(),
   'edit-subject': id => editSubject(data.subjects.find(item => item.id === id)),
   'new-task': id => editTask(null, id),
+  'kanban-new-task': composite => {
+    const [status, subjectId] = (composite || '').split(':');
+    editTask(null, subjectId || undefined, status ? { status } : {});
+  },
+  'set-task-view': composite => {
+    const [scope, view] = (composite || '').split(':');
+    if (!['list', 'roadmap', 'kanban'].includes(view)) return;
+    if (scope === 'subject') {
+      uiState.subjectTaskView = view;
+      render();
+    } else if (scope === 'standalone-roadmap') {
+      if (view === 'roadmap') return;
+      uiState.globalTaskView = view;
+      location.hash = '#/tasks';
+    } else {
+      uiState.globalTaskView = view;
+      render();
+    }
+  },
+  'new-milestone': () => editMilestone(),
+  'edit-milestone': id => {
+    const item = data.milestones?.find(m => m.id === id);
+    if (item) editMilestone(item);
+  },
+  'delete-milestone': id => {
+    const item = data.milestones?.find(m => m.id === id);
+    if (item) confirmDeleteMilestone(item);
+  },
+  'manage-milestones': () => manageMilestones(),
   'start-focus': id => startTaskFocus(id),
   'complete-task': id => toggleTaskCompletion(id, true),
   'stop-recurrence': id => mutate(() => request('/tasks/' + id + '/stop-recurrence', {
@@ -746,7 +876,7 @@ const actions = {
     }, 'Reading status saved.').finally(() => { button.disabled = false; });
   },
   'clear-filters': () => {
-    Object.assign(filters, { search: '', status: '', priority: '' });
+    Object.assign(filters, { search: '', status: '', priority: '', kanbanSubjectId: '' });
     render();
     main.querySelector('#task-search')?.focus();
   },
@@ -769,7 +899,7 @@ window.addEventListener('hashchange', () => {
   uiState.editingCapacity = false;
   uiState.editingSubtaskId = '';
   if (drawer.open) drawer.close();
-  Object.assign(filters, { search: '', status: '', priority: '' });
+  Object.assign(filters, { search: '', status: '', priority: '', kanbanSubjectId: '' });
   const current = route();
   const targetMaterial = current.materialId && data?.resources.find(item => item.id === current.materialId);
   if (main.dataset.readingSubject !== current.id || (targetMaterial && targetMaterial.readingStatus !== filters.readingStatus)) {
@@ -847,6 +977,10 @@ document.addEventListener('change', async event => {
   }
   if (target.id === 'task-status' || target.id === 'task-priority') {
     filters[target.id.replace('task-', '')] = target.value;
+    filterTasks();
+  }
+  if (target.id === 'kanban-subject') {
+    filters.kanbanSubjectId = target.value;
     filterTasks();
   }
   if (target.matches('[data-today-pin]')) {
@@ -1107,6 +1241,10 @@ document.addEventListener('submit', async event => {
       notify(error.message, true);
     }
     return;
+  }
+  if (event.target.id === 'schedule-custom-form') {
+    event.preventDefault();
+    return schedule.submitCustomBlock(event.target);
   }
   if (event.target.id === 'roadmap-quick-add' || event.target.id === 'roadmap-notes') {
     event.preventDefault();

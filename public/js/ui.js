@@ -1,7 +1,7 @@
 import { fallbackIcons } from './icons.js';
 import { isRecurring, recurrenceSummary } from './planner.js';
 
-export const statuses = ['Not Started', 'In Progress', 'Done'];
+export const statuses = ['Not Started', 'In Progress', 'Needs Review', 'Done'];
 export const priorities = ['Low', 'Medium', 'High'];
 export const colors = {
   sage: 'Sage', lavender: 'Lavender', peach: 'Peach', sky: 'Sky', rose: 'Rose', gray: 'Gray',
@@ -119,7 +119,7 @@ export function priorityBadge(priority) {
 }
 
 export function statusBadge(status) {
-  const name = { 'Not Started': 'waiting', 'In Progress': 'progress', Done: 'done' }[status];
+  const name = { 'Not Started': 'waiting', 'In Progress': 'progress', 'Needs Review': 'review', Done: 'done' }[status] || 'waiting';
   return '<span class="badge task-' + html(name) + '"><span class="badge-dot"></span>' + html(status) + '</span>';
 }
 

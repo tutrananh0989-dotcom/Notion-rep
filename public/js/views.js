@@ -3,10 +3,13 @@ import {
   priorityBadge, recurrenceBadge, sizeLabel, statusBadge, statuses, subjectMark, subjectUrl,
 } from './ui.js';
 import { readingStatuses } from './knowledge.js';
+import { kanbanBoard, taskViewSwitcher } from './kanban.js';
+import { milestonesWidget } from './milestones.js';
 import { backlinksFooter } from './note-graph.js';
 import { materialUrl, parentSubject, readingBadge, tagCounts, tagEditor, tagLinks } from './knowledge-ui.js';
 import { isRecurring, recurrenceSummary } from './planner.js';
 import { computeGoalProgress } from './retention.js';
+import { roadmapContent } from './roadmap.js';
 import { durationLabel } from './study.js';
 import { stopRecurrenceButton, subtaskManager, subtaskProgressPill } from './today.js';
 
@@ -135,7 +138,15 @@ export function dashboard(data) {
   const today = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date());
   const cards = data.subjects.map(subject => dashboardCard(subject,
     data.tasks.filter(task => task.subjectId === subject.id)));
-  return '<section class="hero" aria-labelledby="dashboard-title"><div class="hero-art" aria-hidden="true"></div>' +
+  const newSubjectBtn = '<button type="button" class="button primary new-subject-dropdown-btn" data-action="new-subject" aria-haspopup="menu" aria-expanded="false">' +
+    icon('plus') + '<span>New subject</span>' + icon('chevron-down') + '</button>';
+  const subjectHeaderTools = '<div class="subject-section-tools">' +
+    '<button type="button" class="button" data-action="open-templates">' + icon('layout-template') + '<span>Templates</span></button>' +
+    newSubjectBtn +
+  '</div>';
+
+  return milestonesWidget(data) +
+    '<section class="hero" aria-labelledby="dashboard-title"><div class="hero-art" aria-hidden="true"></div>' +
     '<div class="hero-content"><div class="hero-date">' + icon('calendar-days') + html(today) +
     '</div><h1 id="dashboard-title">Study Dashboard</h1><p>Organize your subjects, tasks, and study materials.</p></div></section>' +
     '<section class="metrics" aria-label="Workspace overview">' +
@@ -145,9 +156,10 @@ export function dashboard(data) {
     '</section>' +
     studyGoalRings(data, { compact: true }) +
     '<section class="dashboard-section" aria-labelledby="subject-heading"><div class="section-heading">' +
-    '<h2 id="subject-heading">My subjects</h2>' + action('New subject', 'new-subject', { glyph: 'plus', style: 'primary' }) +
+    '<h2 id="subject-heading">My subjects</h2>' + subjectHeaderTools +
     '</div>' + (cards.length ? '<div class="subject-grid">' + cards.join('') + '</div>' :
-      empty('book-open', 'No subjects yet', 'Create a subject to start organizing your study work.')) +
+      empty('book-open', 'No subjects yet', 'Create a blank subject or start from a reusable template.',
+        newSubjectBtn)) +
     '</section><section class="dashboard-section" aria-labelledby="upcoming-heading"><div class="section-heading">' +
     '<h2 id="upcoming-heading">Upcoming deadlines</h2><a href="#/tasks" class="text-link">View all tasks ' +
     icon('arrow-right') + '</a></div>' +
@@ -167,12 +179,27 @@ export function pageHeading(title, description, { art = '', controls = '' } = {}
     '</h1>' + (description ? '<p>' + html(description) + '</p>' : '') + '</div></div>' + controls + '</div>';
 }
 
-function taskFilters(filters, subjectId) {
-  return '<div class="task-tools"><label class="filter-search">' + icon('search') +
+function taskFilters(filters, subjectId, { viewMode = 'list', scope = 'global', subjects = [] } = {}) {
+  const isKanban = viewMode === 'kanban';
+  const subjectFilter = isKanban && !subjectId
+    ? '<div class="filter-select"><select id="kanban-subject" aria-label="Subject">' +
+        option('', 'All subjects', filters.kanbanSubjectId || '') +
+        subjects.map(sub => option(sub.id, sub.name, filters.kanbanSubjectId || '')).join('') +
+      '</select></div>'
+    : '';
+  const statusFilter = isKanban
+    ? ''
+    : '<div class="filter-select"><select id="task-status" aria-label="Status">' +
+        option('', 'All statuses', filters.status) + statuses.map(status => option(status, status, filters.status)).join('') +
+      '</select></div>';
+  return '<div class="task-tools">' +
+    taskViewSwitcher(viewMode, scope) +
+    '<label class="filter-search">' + icon('search') +
     '<span class="sr-only">Search tasks</span><input type="search" id="task-search" placeholder="Search tasks…" value="' +
-    html(filters.search) + '"></label><div class="filter-select"><select id="task-status" aria-label="Status">' +
-    option('', 'All statuses', filters.status) + statuses.map(status => option(status, status, filters.status)).join('') +
-    '</select></div><div class="filter-select"><select id="task-priority" aria-label="Priority">' +
+    html(filters.search) + '"></label>' +
+    subjectFilter +
+    statusFilter +
+    '<div class="filter-select"><select id="task-priority" aria-label="Priority">' +
     option('', 'All priorities', filters.priority) + priorities.map(priority => option(priority, priority, filters.priority)).join('') +
     '</select></div><div class="task-tools-action">' + action('New task', 'new-task', { glyph: 'plus', style: 'primary', id: subjectId }) +
     '</div></div>';
@@ -208,12 +235,26 @@ export function taskList(data, filters, subjectId, uiState = {}) {
     }).join('') + '</tbody></table></div>';
 }
 
-export function allTasks(data, filters, uiState = {}) {
-  return pageHeading('All Tasks', 'Search and filter tasks across your subjects.', { art: '<span class="page-icon tone-lavender">' +
-    icon('list-todo') + '</span>' }) +
-    (data.subjects.length ? taskFilters(filters) + '<div id="task-list">' + taskList(data, filters, undefined, uiState) + '</div>' :
-      empty('book-open', 'Create a subject first', 'Each task belongs to a subject.',
-        action('New subject', 'new-subject', { glyph: 'plus', style: 'primary' })));
+export function allTasks(data, filters, uiState = {}, roadmapState = {}) {
+  const viewMode = uiState.globalTaskView || 'list';
+  let body;
+  if (!data.subjects.length) {
+    body = empty('book-open', 'Create a subject first', 'Each task belongs to a subject.',
+      action('New subject', 'new-subject', { glyph: 'plus', style: 'primary' }));
+  } else if (viewMode === 'roadmap') {
+    body = roadmapContent(data, roadmapState, {
+      switcher: taskViewSwitcher('roadmap', 'global'),
+      showAddButton: true,
+    });
+  } else if (viewMode === 'kanban') {
+    body = taskFilters(filters, undefined, { viewMode: 'kanban', scope: 'global', subjects: data.subjects }) +
+      '<div id="task-list">' + kanbanBoard(data, filters) + '</div>';
+  } else {
+    body = taskFilters(filters, undefined, { viewMode: 'list', scope: 'global' }) +
+      '<div id="task-list">' + taskList(data, filters, undefined, uiState) + '</div>';
+  }
+  return pageHeading('All Tasks', 'Search, filter, and organize tasks across your subjects.', { art: '<span class="page-icon tone-lavender">' +
+    icon('list-todo') + '</span>' }) + body;
 }
 
 function materialRows(items, data, { task, tagView = false, suffix = '' } = {}) {
@@ -263,20 +304,39 @@ export function materialList(items, data, subject, task, { status, drawer = fals
         empty('paperclip', 'No materials yet', 'Add a web link or upload a file.')) + '</section>';
 }
 
-export function subjectPage(data, subject, tab, filters, split, uiState = {}) {
+export function subjectPage(data, subject, tab, filters, split, uiState = {}, roadmapState = {}) {
   const nav = ['Tasks', 'Notes', 'Materials'].map(label => {
     const key = label.toLowerCase();
     const glyph = { tasks: 'list-todo', notes: 'notebook-pen', materials: 'paperclip' }[key];
     return '<a href="' + subjectUrl(subject.id, key) + '"' + (tab === key ? ' aria-current="page"' : '') +
       '>' + icon(glyph) + html(label) + '</a>';
   }).join('');
-  const controls = '<div class="page-heading-actions"><button type="button" class="button" data-graph="' + html(subject.id) +
-    '">' + icon('share-2') + ' Knowledge Graph</button><a class="button" download href="/api/subjects/' +
-    encodeURIComponent(subject.id) + '/export-md">' + icon('download') + ' Export .md</a>' +
+  const controls = '<div class="page-heading-actions">' +
+    '<button type="button" class="button" data-action="save-subject-template" data-id="' + html(subject.id) +
+      '" title="Save this subject’s notes and task structure as a reusable template">' + icon('copy') + '<span>Save as Template</span></button>' +
+    '<button type="button" class="button" data-graph="' + html(subject.id) +
+      '">' + icon('share-2') + ' Knowledge Graph</button>' +
+    '<a class="button" download href="/api/subjects/' + encodeURIComponent(subject.id) + '/export-md">' +
+      icon('download') + ' Export .md</a>' +
     action('Edit subject', 'edit-subject', { glyph: 'pencil', id: subject.id }) + '</div>';
   const heading = pageHeading(subject.name, subject.description, { art: subjectMark(subject, 'large-mark'), controls });
   const content = {
-    tasks: () => taskFilters(filters, subject.id) + '<div id="task-list">' + taskList(data, filters, subject.id, uiState) + '</div>',
+    tasks: () => {
+      const viewMode = uiState.subjectTaskView || 'list';
+      if (viewMode === 'roadmap') {
+        return roadmapContent(data, roadmapState, {
+          fixedSubjectId: subject.id,
+          switcher: taskViewSwitcher('roadmap', 'subject'),
+          showAddButton: true,
+        });
+      }
+      if (viewMode === 'kanban') {
+        return taskFilters(filters, subject.id, { viewMode: 'kanban', scope: 'subject' }) +
+          '<div id="task-list">' + kanbanBoard(data, filters, subject.id) + '</div>';
+      }
+      return taskFilters(filters, subject.id, { viewMode: 'list', scope: 'subject' }) +
+        '<div id="task-list">' + taskList(data, filters, subject.id, uiState) + '</div>';
+    },
     notes: () => {
       const noteQueued = (data.reviewQueue ?? []).some(entry => entry.refType === 'note' && entry.refId === subject.id);
       return '<form class="notes-panel" id="notes-form" data-id="' + html(subject.id) +

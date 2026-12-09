@@ -197,7 +197,8 @@ export function openEditor({ title, content, submit = 'Save changes', danger = f
   dialog.showModal();
 }
 
-function closeEditor() {
+export function closeEditor() {
+  if (!dialog.open) return;
   dialog.close();
   (returnFocus?.isConnected ? returnFocus : fallbackFocus?.())?.focus();
 }
@@ -211,6 +212,15 @@ dialog.addEventListener('cancel', event => {
 });
 
 dialog.addEventListener('change', event => {
+  if (event.target.matches('[data-milestone-subject]')) {
+    const selectedOpt = event.target.selectedOptions?.[0];
+    const color = selectedOpt?.dataset.color;
+    if (color) {
+      const radio = dialog.querySelector('input[name="color"][value="' + CSS.escape(color) + '"]');
+      if (radio) radio.checked = true;
+    }
+    return;
+  }
   if (event.target.matches('[data-repeat-toggle]')) {
     const box = dialog.querySelector('[data-repeat-fields]');
     if (box) box.hidden = !event.target.checked;

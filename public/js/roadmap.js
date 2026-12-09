@@ -1,4 +1,5 @@
 import { quickTaskForm } from './forms.js';
+import { taskViewSwitcher } from './kanban.js';
 import { taskDailyMinutes, taskTouchesDay } from './planner.js';
 import { sequenceTasks } from './roadmap-order.js';
 import { durationLabel } from './study.js';
@@ -158,6 +159,61 @@ function gantt(tasks, subjects, today, state) {
     '</div><div class="roadmap-gantt-row roadmap-gantt-header"><div class="roadmap-gantt-label">Task</div></div>' + rows + '</div></div>';
 }
 
+export function roadmapContent(data, state, { fixedSubjectId = '', switcher = '', showAddButton = false } = {}) {
+  const effectiveSubjectId = fixedSubjectId || state.subjectId || '';
+  const scopedState = { ...state, subjectId: effectiveSubjectId };
+  const subjectSelector = fixedSubjectId
+    ? ''
+    : '<div class="filter-select"><select id="roadmap-subject" aria-label="Roadmap subject">' +
+        option('', 'All subjects', effectiveSubjectId) +
+        data.subjects.map(subject => option(subject.id, subject.name, effectiveSubjectId)).join('') +
+      '</select></div>';
+  const addBtn = showAddButton
+    ? '<div class="task-tools-action">' + action('New task', 'new-task', { glyph: 'plus', style: 'primary', id: fixedSubjectId || undefined }) + '</div>'
+    : '';
+  const toolbar = '<div class="roadmap-tools">' +
+    switcher +
+    subjectSelector +
+    segments('Roadmap order', 'roadmap-mode', scopedState.mode, [['auto', 'Auto-sequenced'], ['manual', 'Manual']]) +
+    '<div class="roadmap-layout">' + segments('Roadmap view', 'roadmap-view', scopedState.view, [['timeline', 'Timeline'], ['gantt', 'Gantt']]) + '</div>' +
+    addBtn +
+  '</div>';
+  const allActiveTasks = roadmapTasks(data, effectiveSubjectId, scopedState.mode === 'manual');
+  const radar = workloadRadar(data, {
+    selectedDay: scopedState.selectedDay,
+    editingCapacity: scopedState.editingCapacity,
+    subjectId: effectiveSubjectId,
+    compact: Boolean(fixedSubjectId),
+  });
+  const tasks = scopedState.selectedDay
+    ? allActiveTasks.filter(task => taskTouchesDay(task, scopedState.selectedDay))
+    : allActiveTasks;
+  const form = scopedState.adding ? quickTaskForm(data.subjects, effectiveSubjectId) : '';
+  if (!allActiveTasks.length) return radar + toolbar + form + empty('route', 'No active tasks', 'New, in-progress, and review tasks appear here.');
+  if (!tasks.length) {
+    return radar + toolbar + form + empty('calendar-days', 'No tasks scheduled on ' + formatDay(scopedState.selectedDay),
+      'Choose another day on the Workload Radar or clear the day filter.',
+      action('Clear day filter', 'radar-clear-day'));
+  }
+
+  const subjects = new Map(data.subjects.map(subject => [subject.id, subject]));
+  const today = dateKey();
+  const help = scopedState.mode === 'manual' && !scopedState.selectedDay && tasks.length > 1 ? 'Drag a task or use its move buttons to reorder.' : '';
+  const ganttView = scopedState.view === 'gantt';
+  const subbar = help || ganttView ? '<div class="roadmap-subbar"><p>' + help + '</p>' +
+    (ganttView ? segments('Gantt scale', 'roadmap-scale', scopedState.scale, [['week', 'Weekly'], ['month', 'Monthly']]) : '') + '</div>' : '';
+  if (ganttView) return radar + toolbar + form + subbar + gantt(tasks, subjects, today, scopedState);
+
+  const counts = new Map();
+  for (const item of data.resources) {
+    if (!item.taskId) continue;
+    const count = counts.get(item.taskId) ?? { links: 0, files: 0 };
+    count[item.type === 'file' ? 'files' : 'links']++;
+    counts.set(item.taskId, count);
+  }
+  return radar + toolbar + form + subbar + timeline(tasks, subjects, counts, today, scopedState.mode === 'manual', scopedState);
+}
+
 export function roadmapPage(data, state) {
   const hasSubjects = data.subjects.length > 0;
   const add = hasSubjects ? action('New task', 'roadmap-add', { glyph: 'plus', style: 'primary' }) : '';
@@ -167,44 +223,9 @@ export function roadmapPage(data, state) {
   if (!hasSubjects) return header + empty('book-open', 'Create a subject first', 'Each task belongs to a subject.',
     action('New subject', 'new-subject', { glyph: 'plus', style: 'primary' }));
 
-  const subjectOptions = option('', 'All subjects', state.subjectId) +
-    data.subjects.map(subject => option(subject.id, subject.name, state.subjectId)).join('');
-  const toolbar = '<div class="roadmap-tools"><div class="filter-select"><select id="roadmap-subject" aria-label="Roadmap subject">' +
-    subjectOptions + '</select></div>' + segments('Roadmap order', 'roadmap-mode', state.mode, [['auto', 'Auto-sequenced'], ['manual', 'Manual']]) +
-    '<div class="roadmap-layout">' + segments('Roadmap view', 'roadmap-view', state.view, [['timeline', 'Timeline'], ['gantt', 'Gantt']]) + '</div></div>';
-  const allActiveTasks = roadmapTasks(data, state.subjectId, state.mode === 'manual');
-  const radar = workloadRadar(data, {
-    selectedDay: state.selectedDay,
-    editingCapacity: state.editingCapacity,
-    subjectId: state.subjectId,
+  return header + roadmapContent(data, state, {
+    switcher: taskViewSwitcher('roadmap', 'standalone-roadmap'),
   });
-  const tasks = state.selectedDay
-    ? allActiveTasks.filter(task => taskTouchesDay(task, state.selectedDay))
-    : allActiveTasks;
-  const form = state.adding ? quickTaskForm(data.subjects, state.subjectId) : '';
-  if (!allActiveTasks.length) return header + radar + toolbar + form + empty('route', 'No active tasks', 'New and in-progress tasks appear here.');
-  if (!tasks.length) {
-    return header + radar + toolbar + form + empty('calendar-days', 'No tasks scheduled on ' + formatDay(state.selectedDay),
-      'Choose another day on the Workload Radar or clear the day filter.',
-      action('Clear day filter', 'radar-clear-day'));
-  }
-
-  const subjects = new Map(data.subjects.map(subject => [subject.id, subject]));
-  const today = dateKey();
-  const help = state.mode === 'manual' && !state.selectedDay && tasks.length > 1 ? 'Drag a task or use its move buttons to reorder.' : '';
-  const ganttView = state.view === 'gantt';
-  const subbar = help || ganttView ? '<div class="roadmap-subbar"><p>' + help + '</p>' +
-    (ganttView ? segments('Gantt scale', 'roadmap-scale', state.scale, [['week', 'Weekly'], ['month', 'Monthly']]) : '') + '</div>' : '';
-  if (ganttView) return header + radar + toolbar + form + subbar + gantt(tasks, subjects, today, state);
-
-  const counts = new Map();
-  for (const item of data.resources) {
-    if (!item.taskId) continue;
-    const count = counts.get(item.taskId) ?? { links: 0, files: 0 };
-    count[item.type === 'file' ? 'files' : 'links']++;
-    counts.set(item.taskId, count);
-  }
-  return header + radar + toolbar + form + subbar + timeline(tasks, subjects, counts, today, state.mode === 'manual', state);
 }
 
 export function roadmapDrawerMeta(task) {
