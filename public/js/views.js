@@ -1,7 +1,11 @@
 import {
+  appearanceControlsMarkup, dashboardCardCover, subjectCoverBanner, subjectXpHeaderBar,
+} from './appearance.js';
+import {
   action, dateKey, dueLabel, empty, formatDay, html, icon, iconAction, option, priorities,
   priorityBadge, recurrenceBadge, sizeLabel, statusBadge, statuses, subjectMark, subjectUrl,
 } from './ui.js';
+import { computeSubjectXP } from './theme-xp-model.js';
 import { readingStatuses } from './knowledge.js';
 import { kanbanBoard, taskViewSwitcher } from './kanban.js';
 import { milestonesWidget } from './milestones.js';
@@ -37,17 +41,21 @@ function subjectLabel(subject) {
     subjectMark(subject, 'tiny-mark') + '<span>' + html(subject.name) + '</span></a>' : '—';
 }
 
-function dashboardCard(subject, tasks) {
+function dashboardCard(subject, tasks, data) {
   const completed = tasks.filter(task => task.status === 'Done').length;
   const progress = tasks.length ? Math.round(completed / tasks.length * 100) : 0;
   const upcoming = tasks.filter(upcomingDeadline).length;
-  return '<article class="subject-card tone-' + html(subject.color) + '"><a href="' + subjectUrl(subject.id) +
-    '" class="card-link"><div class="card-top">' + subjectMark(subject) + '<span class="card-arrow">' +
-    icon('arrow-up-right') + '</span></div><h3>' + html(subject.name) + '</h3><p class="card-description">' +
-    html(subject.description || 'No description') + '</p><div class="card-progress"><span>Progress</span><strong>' +
-    progress + '%</strong></div><progress max="100" value="' + progress + '" aria-label="Task completion"></progress>' +
+  const xp = computeSubjectXP(subject.id, data);
+  const cover = dashboardCardCover(subject);
+  return '<article class="subject-card tone-' + html(subject.color) + (cover ? ' has-cover' : '') + '"><a href="' + subjectUrl(subject.id) +
+    '" class="card-link">' + cover + '<div class="card-body"><div class="card-top">' + subjectMark(subject) +
+    '<div class="card-top-right"><span class="badge card-level-pill" title="' + xp.totalXP + ' XP · ' + xp.xpRemaining + ' XP to Lv. ' + (xp.level + 1) +
+    '">Lv. ' + xp.level + '</span><span class="card-arrow">' + icon('arrow-up-right') + '</span></div></div><h3>' +
+    html(subject.name) + '</h3><p class="card-description">' + html(subject.description || 'No description') +
+    '</p><div class="card-progress"><span>Progress</span><strong>' + progress +
+    '%</strong></div><progress max="100" value="' + progress + '" aria-label="Task completion"></progress>' +
     '<div class="card-footer"><span>' + icon('circle-check') + completed + '/' + tasks.length + ' tasks done</span><span>' +
-    icon('calendar-days') + upcoming + ' upcoming</span></div></a></article>';
+    icon('calendar-days') + upcoming + ' upcoming</span></div></div></a></article>';
 }
 
 function metric(glyph, color, count, label) {
@@ -137,7 +145,7 @@ export function dashboard(data) {
     .sort((a, b) => a.deadline.localeCompare(b.deadline)).slice(0, 4);
   const today = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date());
   const cards = data.subjects.map(subject => dashboardCard(subject,
-    data.tasks.filter(task => task.subjectId === subject.id)));
+    data.tasks.filter(task => task.subjectId === subject.id), data));
   const newSubjectBtn = '<button type="button" class="button primary new-subject-dropdown-btn" data-action="new-subject" aria-haspopup="menu" aria-expanded="false">' +
     icon('plus') + '<span>New subject</span>' + icon('chevron-down') + '</button>';
   const subjectHeaderTools = '<div class="subject-section-tools">' +
@@ -312,6 +320,8 @@ export function subjectPage(data, subject, tab, filters, split, uiState = {}, ro
       '>' + icon(glyph) + html(label) + '</a>';
   }).join('');
   const controls = '<div class="page-heading-actions">' +
+    '<button type="button" class="button" data-action="edit-cover" data-id="' + html(subject.id) + '">' +
+      icon('image') + '<span>' + (subject.coverImage ? 'Change Cover' : 'Add Cover') + '</span></button>' +
     '<button type="button" class="button" data-action="save-subject-template" data-id="' + html(subject.id) +
       '" title="Save this subject’s notes and task structure as a reusable template">' + icon('copy') + '<span>Save as Template</span></button>' +
     '<button type="button" class="button" data-graph="' + html(subject.id) +
@@ -319,7 +329,11 @@ export function subjectPage(data, subject, tab, filters, split, uiState = {}, ro
     '<a class="button" download href="/api/subjects/' + encodeURIComponent(subject.id) + '/export-md">' +
       icon('download') + ' Export .md</a>' +
     action('Edit subject', 'edit-subject', { glyph: 'pencil', id: subject.id }) + '</div>';
-  const heading = pageHeading(subject.name, subject.description, { art: subjectMark(subject, 'large-mark'), controls });
+  const xp = computeSubjectXP(subject.id, data);
+  const coverBanner = subjectCoverBanner(subject);
+  const heading = coverBanner +
+    pageHeading(subject.name, subject.description, { art: subjectMark(subject, 'large-mark'), controls }) +
+    subjectXpHeaderBar(xp, subject.color);
   const content = {
     tasks: () => {
       const viewMode = uiState.subjectTaskView || 'list';
@@ -417,15 +431,12 @@ export function backupRows(backups) {
 }
 
 export function settingsPage(settings) {
-  const dark = settings.theme === 'dark';
   const capacity = settings.dailyCapacityMinutes ?? 240;
   return pageHeading('Settings', 'Manage how your workspace looks and back up your data.', {
     art: '<span class="page-icon tone-gray">' + icon('settings') + '</span>',
-  }) + '<section class="setting-section"><h2>Appearance</h2><div class="setting-panel"><div class="setting-row">' +
-    '<div><h3>Theme</h3><p>Use a light or dark color palette.</p></div>' +
-    '<div class="segmented" role="group" aria-label="Theme"><button type="button" data-action="set-theme" data-id="light" aria-pressed="' +
-    !dark + '">' + icon('sun') + ' Light</button><button type="button" data-action="set-theme" data-id="dark" aria-pressed="' +
-    dark + '">' + icon('moon') + ' Dark</button></div></div></div></section>' +
+  }) + '<section class="setting-section"><h2>Appearance &amp; Typography</h2><div class="setting-panel setting-appearance-panel">' +
+    appearanceControlsMarkup(settings, { compact: false }) +
+    '</div></section>' +
     '<section class="setting-section"><h2>Planning &amp; workload</h2><div class="setting-panel"><div class="setting-row">' +
     '<div><h3>Daily workload capacity</h3><p>Target daily study capacity (' + html(durationLabel(capacity)) + ') used by the 7-day Workload Radar.</p></div>' +
     '<form class="capacity-inline-form" data-capacity-form>' +

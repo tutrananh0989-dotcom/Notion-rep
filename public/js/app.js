@@ -1,5 +1,6 @@
 import { exportBackup, importBackup, request } from './api.js';
 import { createAnalytics } from './analytics.js';
+import { createAppearanceController, createCoverController } from './appearance.js';
 import { setupCommands } from './commands.js';
 import { createFocusStudio } from './focus.js';
 import { closeEditor, importForm, materialForm, openEditor, parseTaskForm, subjectForm, taskForm } from './forms.js';
@@ -22,7 +23,6 @@ const main = document.querySelector('main');
 const subjectNav = document.querySelector('#subject-nav');
 const breadcrumbs = document.querySelector('#breadcrumbs');
 const topbarActions = document.querySelector('#topbar-actions');
-const themeButton = document.querySelector('#theme-toggle');
 const sidebarButton = document.querySelector('.sidebar-toggle');
 const drawer = document.querySelector('#roadmap-drawer');
 const mobile = matchMedia('(max-width: 900px)');
@@ -64,6 +64,12 @@ createKanbanController({ main, getData: () => data, mutate, notify });
 const templates = createTemplatesController({
   getData: () => data, mutate, notify, openBlankSubject: () => editSubject(),
 });
+const appearance = createAppearanceController({
+  getData: () => data,
+  setSettings,
+  onAppearanceChange: () => focus.syncTheme(),
+});
+const covers = createCoverController({ getData: () => data, mutate, notify });
 const workspaceChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('study-desk.workspace') : null;
 workspaceChanges?.addEventListener('message', () => load());
 
@@ -101,12 +107,7 @@ function syncTagOptions(input) {
 
 function renderChrome(current, crumbs = []) {
   syncSidebar();
-  const dark = data?.settings.theme === 'dark';
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  themeButton.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
-  themeButton.setAttribute('title', dark ? 'Switch to light mode' : 'Switch to dark mode');
-  themeButton.setAttribute('aria-pressed', String(dark));
-  themeButton.innerHTML = icon(dark ? 'sun' : 'moon') + '<span>' + (dark ? 'Light mode' : 'Dark mode') + '</span>';
+  appearance.sync();
   document.querySelectorAll('[data-nav]').forEach(link => {
     const active = link.dataset.nav === current.section || (link.dataset.nav === 'tasks' && current.section === 'task');
     if (active) link.setAttribute('aria-current', 'page');
@@ -714,6 +715,8 @@ const actions = {
   ...reviewActions,
   ...schedule.actions,
   ...templates.actions,
+  ...appearance.actions,
+  ...covers.actions,
   reload: load,
   sidebar: () => {
     if (mobile.matches) {

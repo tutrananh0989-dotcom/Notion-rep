@@ -219,5 +219,75 @@ test('UI view renderers produce valid markup for Hourly Schedule, Kanban Board, 
   const subHtml = subjectPage(sampleWorkspace, sampleWorkspace.subjects[0], 'tasks', { search: '', status: '', priority: '' }, null, { subjectTaskView: 'kanban' });
   assert.ok(subHtml.includes('Save as Template'));
   assert.ok(subHtml.includes('kanban-board'));
+  assert.ok(subHtml.includes('Add Cover'));
+  assert.ok(subHtml.includes('Lv. 1'));
+});
+
+test('Subject XP & Leveling formulas, theme presets, font families, and cover helpers compute deterministically', async () => {
+  const {
+    computeSubjectXP, computeWorkspaceXP, coverGradients, fontFamilies,
+    isPresetCover, isUploadedCover, levelFromXP, presetForLegacyTheme,
+    themeModeForPreset, themePresets,
+  } = await import('../public/js/theme-xp-model.js');
+
+  assert.deepEqual(themePresets, ['warm-paper', 'notion-dark', 'nord', 'forest']);
+  assert.deepEqual(fontFamilies, ['sans', 'serif', 'mono']);
+  assert.equal(Object.keys(coverGradients).length, 6);
+  assert.equal(isPresetCover('gradient:sage-mist'), true);
+  assert.equal(isPresetCover('gradient:unknown'), false);
+  assert.equal(isUploadedCover('10d96c4d-457f-4ba2-ab44-3f274a8045de'), true);
+  assert.equal(isUploadedCover('../escape.png'), false);
+  assert.equal(themeModeForPreset('warm-paper'), 'light');
+  assert.equal(themeModeForPreset('nord'), 'dark');
+  assert.equal(presetForLegacyTheme('dark'), 'notion-dark');
+
+  assert.equal(levelFromXP(0).level, 1);
+  assert.equal(levelFromXP(49).level, 1);
+  assert.equal(levelFromXP(49).xpRemaining, 1);
+  assert.equal(levelFromXP(50).level, 2);
+  assert.equal(levelFromXP(50).xpIntoLevel, 0);
+  assert.equal(levelFromXP(50).xpForNextLevel, 150);
+  assert.equal(levelFromXP(200).level, 3);
+  assert.equal(levelFromXP(450).level, 4);
+
+  const xpData = {
+    subjects: [
+      { id: 's1', name: 'Linear Algebra', color: 'sage' },
+      { id: 's2', name: 'Design Theory', color: 'lavender' },
+    ],
+    studySessions: [
+      { id: 'st1', subjectId: 's1', durationMinutes: 60 }, // 120 XP
+      { id: 'st2', subjectId: 's1', durationMinutes: 30 }, // 60 XP
+      { id: 'st3', subjectId: 's2', durationMinutes: 25 }, // 50 XP
+    ],
+    tasks: [
+      {
+        id: 't1', subjectId: 's1', status: 'Done', // 25 XP
+        subtasks: [{ id: 'a', done: true }, { id: 'b', done: true }, { id: 'c', done: false }], // 10 XP
+      },
+      {
+        id: 't2', subjectId: 's1', status: 'In Progress', // 0 task XP
+        subtasks: [{ id: 'd', done: true }], // 5 XP
+      },
+      { id: 't3', subjectId: 's2', status: 'Done', subtasks: [] }, // 25 XP
+    ],
+  };
+
+  const s1 = computeSubjectXP('s1', xpData);
+  assert.equal(s1.focusMinutes, 90);
+  assert.equal(s1.focusXP, 180);
+  assert.equal(s1.completedTasks, 1);
+  assert.equal(s1.taskXP, 25);
+  assert.equal(s1.completedSubtasks, 3);
+  assert.equal(s1.subtaskXP, 15);
+  assert.equal(s1.totalXP, 220);
+  assert.equal(s1.level, 3); // floor(sqrt(220/50)) + 1 = 3
+  assert.equal(s1.xpIntoLevel, 20);
+  assert.equal(s1.xpForNextLevel, 250);
+
+  const ws = computeWorkspaceXP(xpData);
+  assert.equal(ws.totalXP, 295); // 220 + 75
+  assert.equal(ws.level, 3);
+  assert.deepEqual(ws.bySubject.map(item => item.subject.id), ['s1', 's2']);
 });
 

@@ -774,3 +774,86 @@ test('Visual Scheduling & Execution Suite: timeBlocks, Needs Review Kanban statu
   await api('DELETE', '/milestones/' + milestone.id, 204);
   assert.deepEqual(await api('GET', '/milestones', 200), []);
 });
+
+test('Subject covers, themePreset, and fontFamily migrate, upload/cleanup cleanly, and round-trip in backups', async () => {
+  await api('POST', '/workspace/reset', 200, { confirm: true });
+  const subject = await api('POST', '/subjects', 201, { name: 'Botany', color: 'sage' });
+  assert.equal(subject.coverImage, null);
+
+  // Legacy migration: missing coverImage, themePreset, fontFamily (with dark theme -> notion-dark)
+  const pathToWorkspace = path.join(directory, 'workspace.json');
+  const legacy = JSON.parse(await readFile(pathToWorkspace, 'utf8'));
+  delete legacy.subjects[0].coverImage;
+  legacy.settings.theme = 'dark';
+  delete legacy.settings.themePreset;
+  delete legacy.settings.fontFamily;
+  await stopServer();
+  await writeFile(pathToWorkspace, JSON.stringify(legacy));
+  await startServer();
+
+  const migrated = await api('GET', '/workspace', 200);
+  assert.equal(migrated.subjects[0].coverImage, null);
+  assert.equal(migrated.settings.theme, 'dark');
+  assert.equal(migrated.settings.themePreset, 'notion-dark');
+  assert.equal(migrated.settings.fontFamily, 'sans');
+
+  // Theme presets & typography settings validation and persistence
+  await api('PATCH', '/settings', 400, { themePreset: 'neon-invalid' });
+  await api('PATCH', '/settings', 400, { fontFamily: 'comic-sans' });
+  const nord = await api('PATCH', '/settings', 200, { themePreset: 'nord', fontFamily: 'serif' });
+  assert.equal(nord.theme, 'dark');
+  assert.equal(nord.themePreset, 'nord');
+  assert.equal(nord.fontFamily, 'serif');
+  const paper = await api('PATCH', '/settings', 200, { themePreset: 'warm-paper', fontFamily: 'mono' });
+  assert.equal(paper.theme, 'light');
+  assert.equal(paper.themePreset, 'warm-paper');
+  assert.equal(paper.fontFamily, 'mono');
+
+  // Curated gradient cover
+  await api('POST', '/subjects/' + subject.id + '/cover', 400, { coverImage: 'gradient:nope' });
+  const withGrad = await api('POST', '/subjects/' + subject.id + '/cover', 200, { coverImage: 'gradient:sage-mist' });
+  assert.equal(withGrad.coverImage, 'gradient:sage-mist');
+
+  // Local PNG cover upload, validation, serving, and automatic cleanup on replace/remove
+  const uploadFiles = () => readdir(path.join(directory, 'uploads'));
+  const badForm = new FormData();
+  badForm.set('file', new Blob(['not an image']), 'bad.txt');
+  await api('POST', '/subjects/' + subject.id + '/cover', 400, badForm);
+  assert.deepEqual(await uploadFiles(), []);
+
+  // Minimal valid 1x1 PNG bytes
+  const pngBytes = Buffer.from(
+    '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+    'hex',
+  );
+  const imgForm = new FormData();
+  imgForm.set('file', new Blob([pngBytes], { type: 'image/png' }), 'cover.png');
+  const uploaded = await api('POST', '/subjects/' + subject.id + '/cover', 200, imgForm);
+  assert.match(uploaded.coverImage, /^[a-f0-9-]{36}$/i);
+  assert.deepEqual(await uploadFiles(), [uploaded.coverImage]);
+
+  const coverResp = await fetch(origin + '/api/subjects/' + subject.id + '/cover');
+  assert.equal(coverResp.status, 200);
+  assert.equal(coverResp.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await coverResp.arrayBuffer()), pngBytes);
+
+  // Portable backup export & import round-trips uploaded cover image and settings
+  const backup = await api('GET', '/export', 200);
+  await api('DELETE', '/subjects/' + subject.id + '/cover', 200);
+  assert.deepEqual(await uploadFiles(), []);
+  assert.equal((await api('GET', '/subjects/' + subject.id, 200)).coverImage, null);
+
+  const restored = await api('POST', '/import', 200, backup);
+  assert.equal(restored.settings.themePreset, 'warm-paper');
+  assert.equal(restored.settings.fontFamily, 'mono');
+  const restoredCover = restored.subjects.find(s => s.id === subject.id).coverImage;
+  assert.match(restoredCover, /^[a-f0-9-]{36}$/i);
+  assert.deepEqual(await uploadFiles(), [restoredCover]);
+  const restoredResp = await fetch(origin + '/api/subjects/' + subject.id + '/cover');
+  assert.equal(restoredResp.status, 200);
+  assert.deepEqual(Buffer.from(await restoredResp.arrayBuffer()), pngBytes);
+
+  // Replacing uploaded cover with a preset gradient cleans up the uploaded file
+  await api('POST', '/subjects/' + subject.id + '/cover', 200, { coverImage: 'gradient:deep-pine' });
+  assert.deepEqual(await uploadFiles(), []);
+});

@@ -226,11 +226,129 @@
   --study-deep: #486a40;
 }
 [data-theme="dark"] #study-analytics {
-  --study-empty: #383e34;
-  --study-light: #465f40;
-  --study-medium: #5d7d51;
-  --study-strong: #7da66a;
+  --study-empty: #323630;
+  --study-light: #435a3e;
+  --study-medium: #5a7a4f;
+  --study-strong: #7aa368;
   --study-deep: #a4ce8d;
+}
+[data-theme-preset="nord"] #study-analytics {
+  --study-empty: #3b4252;
+  --study-light: #465b73;
+  --study-medium: #5e81ac;
+  --study-strong: #81a1c1;
+  --study-deep: #88c0d0;
+}
+[data-theme-preset="forest"] #study-analytics {
+  --study-empty: #212e27;
+  --study-light: #2d4a39;
+  --study-medium: #436e53;
+  --study-strong: #659c76;
+  --study-deep: #93cc9f;
+}
+
+/* Workspace Level & Subject Mastery XP Panel in Analytics */
+.workspace-xp-panel { margin-bottom: 15px; }
+.workspace-xp-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.workspace-xp-hero {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.workspace-level-emblem {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 62px;
+  height: 62px;
+  flex: 0 0 62px;
+  border-radius: 13px;
+  background: var(--active);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--focus) 36%, var(--border));
+}
+.workspace-level-emblem .lucide { width: 18px; height: 18px; }
+.workspace-level-emblem strong { font-size: 15px; font-weight: 760; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.workspace-xp-copy { flex: 1; min-width: 0; display: grid; gap: 5px; }
+.workspace-xp-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.workspace-xp-title-row h2 { font-size: 16px; font-weight: 720; letter-spacing: -.02em; }
+.workspace-xp-track { height: 7px; background: var(--hover); }
+.workspace-xp-track > span { background: var(--focus); }
+.workspace-xp-sources {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  flex: 0 1 340px;
+}
+.workspace-xp-sources > span {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--canvas);
+}
+.workspace-xp-sources strong { display: block; font-size: 13.5px; font-weight: 730; font-variant-numeric: tabular-nums; }
+.workspace-xp-sources small { display: block; color: var(--muted); font-size: 10.5px; margin-top: 1px; }
+
+.xp-subject-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.xp-subject-row {
+  display: grid;
+  gap: 6px;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--canvas);
+}
+.xp-subject-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.xp-subject-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 690;
+}
+.xp-subject-link strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xp-subject-link:hover { color: var(--accent); text-decoration: underline; }
+.xp-subject-badges { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.xp-total-num { font-size: 12px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+.xp-subject-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+  .xp-subject-grid { grid-template-columns: 1fr; }
+  .workspace-xp-sources { width: 100%; flex-basis: 100%; }
 }
 .study-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 15px; }
 .study-summary-card { display: flex; align-items: center; gap: 10px; min-height: 78px; padding: 12px; }

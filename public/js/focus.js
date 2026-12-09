@@ -4,7 +4,7 @@ import { openEditor, quoteForm, studySubjects, studyTasks, videoForm } from './f
 import { createFocusPlayer } from './focus-player.js';
 import { createStudyTimer } from './focus-timer.js';
 import { breakPrompts, durationLabel, methods } from './study.js';
-import { action, html, icon, iconAction, option, refreshIcons } from './ui.js';
+import { action, colors, html, icon, iconAction, option, refreshIcons } from './ui.js';
 import { pageHeading } from './views.js';
 
 const ratingLabels = ['Distracted', 'Scattered', 'Steady', 'Focused', 'Deep focus'];
@@ -61,6 +61,8 @@ function studioMarkup() {
       '</div>' +
       '<button id="focus-parking-toggle" type="button" class="button" data-action="focus-toggle-parking" aria-expanded="false" aria-controls="focus-parking-drawer">' +
         icon('sticky-note') + '<span>Parking Lot</span><span id="focus-parking-badge" class="focus-count-badge" hidden>0</span></button>' +
+      '<button id="focus-pip" type="button" class="button" data-action="focus-pip" aria-pressed="false" title="Pop out timer in a floating always-on-top window">' +
+        icon('picture-in-picture-2') + '<span>Pop Out (PiP)</span></button>' +
       '<button id="focus-zen" type="button" class="button" data-action="focus-zen" aria-pressed="false">' +
         icon('maximize') + '<span>Enter Zen Mode</span></button>' +
     '</div>',
@@ -113,9 +115,14 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
   const quotesDialog = document.querySelector('#focus-quotes-dialog');
   const checkinDialog = document.querySelector('#focus-checkin-dialog');
   const checkinForm = document.querySelector('#focus-checkin-form');
+  const miniTimerEl = document.querySelector('#global-mini-timer');
   const markup = new WeakMap();
   const player = createFocusPlayer(renderMedia, message => notify(message, true));
-  const ambient = createAmbientMixer(renderAmbient);
+  const ambient = createAmbientMixer(() => {
+    renderAmbient();
+    renderMiniTimer(timer.state, lastReading);
+    renderPipWindow(timer.state, lastReading);
+  });
 
   let root;
   let quoteId;
@@ -130,6 +137,11 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
   let activeCheckin = null;
   let checkinRating = null;
   let checkinSaving = false;
+  let lastWorkspaceId = null;
+  let lastReading = null;
+  let pipWindow = null;
+  let pipIsDocumentPip = false;
+  let miniStructureReady = false;
 
   const timer = createStudyTimer({
     paint: renderTimer,
@@ -344,9 +356,290 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     replace(listEl, activeMarkup + archivedMarkup);
   }
 
+  function phaseDisplay(state, reading) {
+    if (reading?.countingUp) return 'Stopwatch';
+    return { focus: 'Focus', break: 'Break', longBreak: 'Long break' }[state.phase] || 'Focus';
+  }
+
+  function linkedTargetInfo(state) {
+    const data = getData();
+    const subject = data?.subjects?.find(item => item.id === state.subjectId) || null;
+    const task = state.taskId ? (data?.tasks?.find(item => item.id === state.taskId) || null) : null;
+    const tone = subject && Object.hasOwn(colors, subject.color) ? subject.color : 'sage';
+    return { subject, task, tone };
+  }
+
+  function ensureMiniTimerStructure() {
+    if (!miniTimerEl || miniStructureReady) return;
+    miniTimerEl.innerHTML =
+      '<div class="mini-timer-main">' +
+        '<div class="mini-timer-info">' +
+          '<span id="mini-timer-dot" class="mini-timer-dot tone-sage" aria-hidden="true"></span>' +
+          '<div class="mini-timer-copy">' +
+            '<div class="mini-timer-top">' +
+              '<span id="mini-timer-phase" class="mini-timer-phase">Focus</span>' +
+              '<span id="mini-timer-subject" class="mini-timer-subject"></span>' +
+            '</div>' +
+            '<strong id="mini-timer-clock" class="mini-timer-clock" role="timer" aria-label="Active focus timer">00:00</strong>' +
+          '</div>' +
+        '</div>' +
+        '<div class="mini-timer-actions">' +
+          '<button id="mini-timer-toggle" type="button" class="icon-button mini-timer-play" data-action="focus-mini-toggle" aria-label="Pause timer" title="Pause timer"></button>' +
+          '<button id="mini-timer-ambient" type="button" class="icon-button mini-timer-ambient" data-action="focus-ambient-mute" aria-label="Toggle ambient audio" title="Toggle ambient audio"></button>' +
+          '<button id="mini-timer-return" type="button" class="button compact-btn mini-timer-return" data-action="focus-mini-return" title="Return to Focus Studio">' +
+            icon('timer') + '<span>Focus</span></button>' +
+        '</div>' +
+      '</div>' +
+      '<div id="mini-timer-progress" class="mini-timer-progress" aria-hidden="true"><span></span></div>';
+    miniStructureReady = true;
+    refreshIcons();
+  }
+
+  function renderMiniTimer(state, reading) {
+    if (!miniTimerEl || !reading) return;
+    const visible = Boolean(state.id && !root);
+    miniTimerEl.hidden = !visible;
+    document.body.classList.toggle('has-mini-timer', visible);
+    if (!visible) return;
+    ensureMiniTimerStructure();
+
+    const { subject, task, tone } = linkedTargetInfo(state);
+    const phase = phaseDisplay(state, reading);
+    miniTimerEl.classList.toggle('is-paused', !reading.running);
+    miniTimerEl.classList.toggle('is-break', state.phase !== 'focus');
+
+    const dot = miniTimerEl.querySelector('#mini-timer-dot');
+    if (dot) dot.className = 'mini-timer-dot tone-' + tone + (reading.running ? ' is-pulsing' : '');
+    const phaseEl = miniTimerEl.querySelector('#mini-timer-phase');
+    if (phaseEl && phaseEl.textContent !== phase) phaseEl.textContent = phase;
+    const subjectEl = miniTimerEl.querySelector('#mini-timer-subject');
+    const targetLabel = task ? task.title : (subject ? subject.name : 'Focus session');
+    if (subjectEl && subjectEl.textContent !== targetLabel) {
+      subjectEl.textContent = targetLabel;
+      subjectEl.title = subject && task ? subject.name + ' · ' + task.title : targetLabel;
+    }
+    const clockEl = miniTimerEl.querySelector('#mini-timer-clock');
+    if (clockEl && clockEl.textContent !== reading.clock) clockEl.textContent = reading.clock;
+
+    const progressWrap = miniTimerEl.querySelector('#mini-timer-progress');
+    if (progressWrap) {
+      progressWrap.hidden = reading.countingUp;
+      const bar = progressWrap.firstElementChild;
+      if (bar) bar.style.width = reading.progress.toFixed(1) + '%';
+    }
+
+    const playBtn = miniTimerEl.querySelector('#mini-timer-toggle');
+    if (playBtn) {
+      const label = reading.running ? 'Pause timer' : 'Resume timer';
+      playBtn.setAttribute('aria-label', label);
+      playBtn.title = label;
+      replace(playBtn, icon(reading.running ? 'pause' : 'play'));
+    }
+
+    const ambBtn = miniTimerEl.querySelector('#mini-timer-ambient');
+    if (ambBtn) {
+      const mutedOrOff = !ambient.playing;
+      const ambLabel = ambient.playing ? 'Mute ambient sound' : (ambient.hasSavedMix ? 'Play ambient mix' : 'Ambient mixer off');
+      ambBtn.classList.toggle('is-ambient-on', ambient.playing);
+      ambBtn.setAttribute('aria-pressed', String(ambient.playing));
+      ambBtn.setAttribute('aria-label', ambLabel);
+      ambBtn.title = ambLabel;
+      ambBtn.hidden = !ambient.hasSavedMix && !ambient.playing;
+      replace(ambBtn, icon(mutedOrOff ? 'volume-x' : 'volume-2'));
+    }
+  }
+
+  function pipThemeStyleBlock() {
+    const cs = getComputedStyle(document.documentElement);
+    const pick = (name, fallback) => cs.getPropertyValue(name).trim() || fallback;
+    const font = pick('--font-body', 'Inter, system-ui, sans-serif');
+    return `
+      :root {
+        --canvas: ${pick('--canvas', '#fbfaf7')};
+        --surface: ${pick('--surface', '#fffefa')};
+        --border: ${pick('--border', '#e8e5db')};
+        --strong-border: ${pick('--strong-border', '#d9d6ca')};
+        --text: ${pick('--text', '#252820')};
+        --muted: ${pick('--muted', '#66695f')};
+        --hover: ${pick('--hover', '#f2f0e9')};
+        --active: ${pick('--active', '#e8eddf')};
+        --accent: ${pick('--accent', '#40533b')};
+        --primary: ${pick('--primary', '#40533b')};
+        --primary-hover: ${pick('--primary-hover', '#33462f')};
+        --primary-text: ${pick('--primary-text', '#fff')};
+        --focus: ${pick('--focus', '#6e8a63')};
+      }
+      * { box-sizing: border-box; margin: 0; }
+      html, body { height: 100%; }
+      body {
+        font-family: ${font};
+        background: var(--canvas);
+        color: var(--text);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 14px 16px;
+        gap: 10px;
+        user-select: none;
+      }
+      .pip-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .pip-target { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 12px; font-weight: 640; color: var(--muted); }
+      .pip-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--focus); flex: 0 0 auto; }
+      .pip-target span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .pip-phase {
+        padding: 2px 8px; border-radius: 99px; background: var(--active); color: var(--accent);
+        font-size: 11px; font-weight: 700; white-space: nowrap;
+      }
+      .pip-clock-wrap {
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 8px; flex: 1; padding: 8px; border-radius: 10px;
+        background: var(--surface); border: 1px solid var(--border);
+      }
+      .pip-clock {
+        font-size: clamp(36px, 14vw, 52px); font-weight: 740; letter-spacing: -.06em;
+        font-variant-numeric: tabular-nums; line-height: 1; color: var(--accent);
+      }
+      .pip-track { width: 100%; max-width: 220px; height: 5px; border-radius: 99px; background: var(--hover); overflow: hidden; }
+      .pip-track span { display: block; height: 100%; background: var(--focus); border-radius: inherit; transition: width .2s linear; }
+      .pip-actions { display: flex; align-items: center; gap: 6px; }
+      .pip-btn {
+        flex: 1; min-height: 32px; padding: 5px 10px; border-radius: 7px;
+        border: 1px solid var(--strong-border); background: var(--surface); color: var(--text);
+        font: inherit; font-size: 12px; font-weight: 660; cursor: pointer; white-space: nowrap;
+      }
+      .pip-btn:hover { background: var(--hover); }
+      .pip-btn.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-text); }
+      .pip-btn.primary:hover { background: var(--primary-hover); }
+      .pip-btn.active { background: var(--active); border-color: var(--focus); color: var(--accent); }
+      [hidden] { display: none !important; }
+    `;
+  }
+
+  function updatePipButton() {
+    const btn = root?.querySelector('#focus-pip');
+    if (!btn) return;
+    const isOpen = Boolean(pipWindow && !pipWindow.closed);
+    btn.setAttribute('aria-pressed', String(isOpen));
+    btn.classList.toggle('is-active', isOpen);
+    replace(btn, icon('picture-in-picture-2') + '<span>' + (isOpen ? 'Close PiP' : 'Pop Out (PiP)') + '</span>');
+  }
+
+  function syncPipStyles() {
+    if (!pipWindow || pipWindow.closed) return;
+    const styleEl = pipWindow.document.getElementById('pip-theme-style');
+    if (styleEl) styleEl.textContent = pipThemeStyleBlock();
+  }
+
+  function renderPipWindow(state, reading) {
+    if (!pipWindow || pipWindow.closed || !reading) return;
+    const doc = pipWindow.document;
+    const { subject, task } = linkedTargetInfo(state);
+    const phase = phaseDisplay(state, reading);
+    const label = task ? task.title : (subject ? subject.name : 'Study Desk');
+
+    const titleText = reading.running ? reading.clock + ' · ' + phase : 'Study Desk · Focus Timer';
+    if (doc.title !== titleText) doc.title = titleText;
+    const targetEl = doc.getElementById('pip-target-name');
+    if (targetEl && targetEl.textContent !== label) targetEl.textContent = label;
+    const phaseEl = doc.getElementById('pip-phase');
+    if (phaseEl && phaseEl.textContent !== phase) phaseEl.textContent = phase;
+    const clockEl = doc.getElementById('pip-clock');
+    if (clockEl && clockEl.textContent !== reading.clock) clockEl.textContent = reading.clock;
+    const track = doc.getElementById('pip-track');
+    const fill = doc.getElementById('pip-fill');
+    if (track && fill) {
+      track.hidden = reading.countingUp;
+      fill.style.width = reading.progress.toFixed(1) + '%';
+    }
+    const toggleBtn = doc.getElementById('pip-toggle');
+    if (toggleBtn) {
+      const nextText = reading.running ? 'Pause' : (reading.engaged ? 'Resume' : 'Start');
+      if (toggleBtn.textContent !== nextText) toggleBtn.textContent = nextText;
+    }
+    const ambBtn = doc.getElementById('pip-ambient');
+    if (ambBtn) {
+      ambBtn.hidden = !ambient.hasSavedMix && !ambient.playing;
+      ambBtn.classList.toggle('active', ambient.playing);
+      const ambText = ambient.playing ? 'Mute' : 'Ambient';
+      if (ambBtn.textContent !== ambText) ambBtn.textContent = ambText;
+    }
+  }
+
+  function mountPipDocument(win) {
+    const doc = win.document;
+    doc.title = 'Study Desk · Focus Timer';
+    doc.head.innerHTML = '<meta charset="utf-8"><style id="pip-theme-style">' + pipThemeStyleBlock() + '</style>';
+    doc.body.innerHTML =
+      '<div class="pip-head">' +
+        '<div class="pip-target"><span class="pip-dot"></span><span id="pip-target-name">Study Desk</span></div>' +
+        '<span id="pip-phase" class="pip-phase">Focus</span>' +
+      '</div>' +
+      '<div class="pip-clock-wrap">' +
+        '<div id="pip-clock" class="pip-clock" role="timer">25:00</div>' +
+        '<div id="pip-track" class="pip-track"><span id="pip-fill" style="width:0%"></span></div>' +
+      '</div>' +
+      '<div class="pip-actions">' +
+        '<button id="pip-toggle" type="button" class="pip-btn primary">Start</button>' +
+        '<button id="pip-ambient" type="button" class="pip-btn" hidden>Ambient</button>' +
+        '<button id="pip-return" type="button" class="pip-btn">Open App</button>' +
+      '</div>';
+
+    doc.getElementById('pip-toggle')?.addEventListener('click', () => {
+      timer.control(timer.state.startedAt !== null ? 'pause' : 'start');
+    });
+    doc.getElementById('pip-ambient')?.addEventListener('click', () => {
+      ambient.toggleMute();
+    });
+    doc.getElementById('pip-return')?.addEventListener('click', () => {
+      window.focus();
+      if (location.hash !== '#/focus') location.hash = '#/focus';
+    });
+  }
+
+  async function togglePip() {
+    if (pipWindow && !pipWindow.closed) {
+      pipWindow.close();
+      pipWindow = null;
+      pipIsDocumentPip = false;
+      updatePipButton();
+      return;
+    }
+    try {
+      if ('documentPictureInPicture' in window && typeof window.documentPictureInPicture?.requestWindow === 'function') {
+        pipWindow = await window.documentPictureInPicture.requestWindow({ width: 320, height: 196 });
+        pipIsDocumentPip = true;
+      } else {
+        const popup = window.open('', 'study-desk-pip-timer', 'popup=yes,width=332,height=212,resizable=yes');
+        if (!popup) {
+          notify('Allow pop-ups to open the floating timer window.', true);
+          return;
+        }
+        pipWindow = popup;
+        pipIsDocumentPip = false;
+      }
+      mountPipDocument(pipWindow);
+      const onClose = () => {
+        pipWindow = null;
+        pipIsDocumentPip = false;
+        updatePipButton();
+      };
+      pipWindow.addEventListener(pipIsDocumentPip ? 'pagehide' : 'beforeunload', onClose);
+      updatePipButton();
+      timer.tick();
+    } catch (error) {
+      pipWindow = null;
+      pipIsDocumentPip = false;
+      updatePipButton();
+      notify(error?.message || 'Could not open Picture-in-Picture timer.', true);
+    }
+  }
+
   function renderTimer(state, reading) {
+    lastReading = reading;
     const tabTitle = reading.running ? reading.clock + ' • ' + (state.phase === 'focus' ? 'Focus' : 'Break') : title;
     if (document.title !== tabTitle) document.title = tabTitle;
+    renderMiniTimer(state, reading);
+    renderPipWindow(state, reading);
     if (!root || !getData()) return;
 
     const isBreak = state.phase === 'break' || state.phase === 'longBreak';
@@ -355,7 +648,7 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     }
     lastPhase = state.phase;
 
-    const phase = reading.countingUp ? 'Stopwatch' : { focus: 'Focus', break: 'Break', longBreak: 'Long break' }[state.phase];
+    const phase = phaseDisplay(state, reading);
     const phaseName = root.querySelector('#focus-phase');
     if (phaseName.textContent !== phase) phaseName.textContent = phase;
     const clock = root.querySelector('#focus-clock');
@@ -606,7 +899,16 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
   });
 
   return {
-    useWorkspace: timer.useWorkspace,
+    useWorkspace(id) {
+      if (lastWorkspaceId && lastWorkspaceId !== id) {
+        ambient.destroy();
+      }
+      lastWorkspaceId = id;
+      timer.useWorkspace(id);
+      const volumes = getData()?.settings?.ambientVolumes;
+      if (volumes) ambient.sync(volumes);
+    },
+    syncTheme: syncPipStyles,
     get sessionActive() { return Boolean(timer.state.id); },
     quickStart(subjectId, taskId) {
       if (timer.state.id) return;
@@ -643,18 +945,23 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
       renderQuotes();
       renderAmbient();
       renderParkingLot();
+      updatePipButton();
       timer.tick();
     },
     leave() {
-      if (!root) return;
+      if (!root) {
+        if (lastReading) renderMiniTimer(timer.state, lastReading);
+        return;
+      }
       if (quotesDialog.open) quotesDialog.close();
-      ambient.destroy();
+      // Keep the global timer and Web Audio ambient mixer alive across all pages!
       ambientOpen = false;
       parkingOpen = false;
       player.detach();
       setZen(false);
       if (fullscreen) void document.exitFullscreen?.().catch(() => {});
       root = undefined;
+      timer.tick();
     },
     change(target) {
       if (target.dataset?.ambientChannel) {
@@ -688,6 +995,13 @@ export function createFocusStudio({ main, getData, mutate, notify }) {
     },
     actions: {
       'focus-zen': toggleZen,
+      'focus-pip': togglePip,
+      'focus-mini-toggle': () => {
+        timer.control(timer.state.startedAt !== null ? 'pause' : 'start');
+      },
+      'focus-mini-return': () => {
+        location.hash = '#/focus';
+      },
       'focus-toggle-ambient': () => {
         ambientOpen = !ambientOpen;
         renderAmbient();

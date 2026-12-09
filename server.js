@@ -14,6 +14,10 @@ import { capturedUrl, fileKind, maxTagLength, normalizeTag, readingStatuses } fr
 import { addDays, calculateNextOccurrence, dayOfWeek, frequencies } from './public/js/planner.js';
 import { deriveTemplateFromSubject, isValidStartHour, starterTemplates } from './public/js/execution-model.js';
 import {
+  fontFamilies, isDarkThemePreset, isPresetCover, isUploadedCover,
+  presetForLegacyTheme, themeModeForPreset, themePresets,
+} from './public/js/theme-xp-model.js';
+import {
   defaultStudyGoals, gradeReviewItem, isoWeekKey, isoWeekRange,
   maxReviewStage, reviewRefTypes, reviewResults, shiftIsoWeek,
 } from './public/js/retention.js';
@@ -33,6 +37,8 @@ const storagePattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9
 const defaultAmbientVolumes = () => ({ brownNoise: 0, rain: 0, whiteNoise: 0 });
 const defaultSettings = () => ({
   theme: 'light',
+  themePreset: 'warm-paper',
+  fontFamily: 'sans',
   backupRetentionDays: 7,
   sidebarCollapsed: false,
   dailyCapacityMinutes: 240,
@@ -107,13 +113,22 @@ function timestamp(value) {
   return new Date(value).toISOString();
 }
 
-function subjectFields(data) {
+function coverImageField(value, { allowUploaded = false, currentCover = null } = {}) {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'string') invalid('Invalid subject cover.');
+  if (isPresetCover(value)) return value;
+  if (isUploadedCover(value) && (allowUploaded || value === currentCover)) return value;
+  invalid('Invalid subject cover.');
+}
+
+function subjectFields(data, _workspace, options = {}) {
   return {
     name: string(data.name, 'Name', 100, true).trim(),
     icon: string(data.icon ?? 'book-open', 'Icon', 32).trim() || 'book-open',
     color: choice(data.color ?? 'sage', colors, 'subject color'),
     description: string(data.description, 'Description', 400).trim(),
     notes: string(data.notes, 'Notes', 100000),
+    coverImage: coverImageField(data.coverImage, options),
     ...(data.flashcardStats === undefined ? {} : { flashcardStats: flashcardStatsFields(data.flashcardStats) }),
   };
 }
@@ -444,8 +459,13 @@ function studyGoalsFields(value) {
 function settingsFields(data) {
   if (typeof data.sidebarCollapsed !== 'boolean') invalid('Sidebar collapsed must be true or false.');
   const dailyCapacityMinutes = wholeNumber(data.dailyCapacityMinutes ?? 240, 1, 1440, 'Daily capacity minutes');
+  const theme = choice(data.theme ?? themeModeForPreset(data.themePreset ?? 'warm-paper'), ['light', 'dark'], 'theme');
+  const themePreset = choice(data.themePreset ?? presetForLegacyTheme(theme), themePresets, 'theme preset');
+  const fontFamily = choice(data.fontFamily ?? 'sans', fontFamilies, 'font family');
   return {
-    theme: choice(data.theme, ['light', 'dark'], 'theme'),
+    theme,
+    themePreset,
+    fontFamily,
     backupRetentionDays: wholeNumber(data.backupRetentionDays ?? 7, 1, Number.MAX_SAFE_INTEGER, 'Daily backups to keep'),
     sidebarCollapsed: data.sidebarCollapsed,
     dailyCapacityMinutes,
@@ -603,7 +623,7 @@ function starterWorkspace(sample = false) {
     ['Design Theory', 'palette', 'lavender', 'Visual principles, typography, and the process behind good design.'],
     ['Academic Writing', 'notebook-pen', 'peach', 'Research, outlining, and writing with clarity and purpose.'],
   ].map(([name, icon, color, description]) => ({
-    id: randomUUID(), name, icon, color, description, notes: '', createdAt,
+    id: randomUUID(), name, icon, color, description, notes: '', coverImage: null, createdAt,
   }));
   const makeSubtasks = items => items.map(([title, done]) => ({ id: randomUUID(), title, done }));
   const tasks = [
@@ -813,10 +833,14 @@ const needsDailyPlansMigration = workspace.dailyPlans == null ||
   Array.isArray(workspace.dailyPlans) ||
   Object.values(workspace.dailyPlans).some(plan =>
     !plan || typeof plan !== 'object' || !Array.isArray(plan.topThreeTaskIds) || !Array.isArray(plan.timeBlocks));
+const needsThemeAppearanceMigration = !themePresets.includes(workspace.settings?.themePreset) ||
+  !fontFamilies.includes(workspace.settings?.fontFamily);
+const needsSubjectCoverMigration = (workspace.subjects ?? []).some(item => item.coverImage === undefined);
 if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus == null || workspace.studySessions == null ||
   workspace.inbox == null || needsDailyPlansMigration || !Array.isArray(workspace.milestones) || !Array.isArray(workspace.templates) ||
   !Array.isArray(workspace.parkingLot) || !Array.isArray(workspace.reviewQueue) || !Array.isArray(workspace.weeklyReviews) ||
-  workspace.settings?.backupRetentionDays == null || workspace.settings.dailyCapacityMinutes == null || needsAmbientMigration || needsGoalsMigration ||
+  workspace.settings?.backupRetentionDays == null || workspace.settings.dailyCapacityMinutes == null ||
+  needsAmbientMigration || needsGoalsMigration || needsThemeAppearanceMigration || needsSubjectCoverMigration ||
   [...workspace.tasks, ...workspace.resources].some(item => item.tags == null) ||
   workspace.tasks.some(item => !Array.isArray(item.subtasks) || item.recurrence === undefined) ||
   workspace.resources.some(item => item.readingStatus == null) ||
@@ -858,9 +882,15 @@ if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus 
   workspace.weeklyReviews = Array.isArray(workspace.weeklyReviews)
     ? workspace.weeklyReviews.map(item => weeklyReviewFields(item))
     : [];
+  const migratedPreset = themePresets.includes(workspace.settings?.themePreset)
+    ? workspace.settings.themePreset
+    : presetForLegacyTheme(workspace.settings?.theme);
   workspace.settings = {
     ...defaultSettings(),
     ...workspace.settings,
+    theme: themeModeForPreset(migratedPreset),
+    themePreset: migratedPreset,
+    fontFamily: fontFamilies.includes(workspace.settings?.fontFamily) ? workspace.settings.fontFamily : 'sans',
     backupRetentionDays: workspace.settings?.backupRetentionDays ?? 7,
     dailyCapacityMinutes: workspace.settings?.dailyCapacityMinutes ?? 240,
     ambientVolumes: ambientVolumesFields({
@@ -876,6 +906,11 @@ if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus 
         : {}),
     }),
   };
+  for (const subject of workspace.subjects ?? []) {
+    subject.coverImage = isPresetCover(subject.coverImage) || isUploadedCover(subject.coverImage)
+      ? subject.coverImage
+      : null;
+  }
   for (const session of workspace.studySessions) {
     session.summary ??= '';
     session.focusRating = session.focusRating === undefined ? null : session.focusRating;
@@ -932,6 +967,9 @@ function storedFiles(data) {
   return [
     ...data.resources.filter(item => item.type === 'file'),
     ...(data.inbox ?? []).filter(item => item.type === 'file').map(item => item.fileMeta),
+    ...(data.subjects ?? [])
+      .filter(subject => isUploadedCover(subject.coverImage))
+      .map(subject => ({ storageName: subject.coverImage, originalName: 'cover.img' })),
   ];
 }
 
@@ -1367,7 +1405,11 @@ for (const [name, fields] of [['subjects', subjectFields], ['tasks', taskFields]
       const record = find(draft[name], req.params.id);
       const body = object(req.body);
       if (body.workspaceId != null && body.workspaceId !== draft.workspaceId) throw new RequestError(409, 'The workspace has been replaced.');
-      const changes = fields({ ...(req.method === 'PATCH' ? record : {}), ...body }, draft);
+      const changes = fields(
+        { ...(req.method === 'PATCH' ? record : {}), ...body },
+        draft,
+        name === 'subjects' ? { currentCover: record.coverImage } : undefined,
+      );
       if (name === 'tasks' && changes.subjectId !== record.subjectId) retireStudyTarget(draft, record.subjectId, record.id);
       if (name === 'tasks') {
         if (body.stopRepeating === true) changes.recurrence = null;
@@ -1847,6 +1889,65 @@ const stopTaskRecurrence = async (req, res) => {
 app.delete('/api/tasks/:id/recurrence', stopTaskRecurrence);
 app.post('/api/tasks/:id/stop-recurrence', stopTaskRecurrence);
 
+async function detectImageMime(file) {
+  const handle = await open(file, 'r');
+  const bytes = Buffer.alloc(12);
+  try {
+    await handle.read(bytes);
+  } finally {
+    await handle.close();
+  }
+  if (bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') return 'image/png';
+  if (bytes.subarray(0, 3).toString('hex') === 'ffd8ff') return 'image/jpeg';
+  if (/^GIF8[79]a/.test(bytes.toString('ascii'))) return 'image/gif';
+  if (/^RIFF....WEBP/s.test(bytes.toString('latin1'))) return 'image/webp';
+  return null;
+}
+
+app.get('/api/subjects/:id/cover', async (req, res, next) => {
+  const subject = find(workspace.subjects, req.params.id);
+  if (!isUploadedCover(subject.coverImage)) throw new RequestError(404, 'This subject has no uploaded cover image.');
+  const file = uploadPath(subject.coverImage);
+  await regularFile(file);
+  const mime = await detectImageMime(file);
+  if (!mime) throw new RequestError(404, 'The cover image is invalid.');
+  res.set('Content-Security-Policy', "sandbox; default-src 'none'; frame-ancestors 'none'");
+  res.set('Cache-Control', 'private, max-age=3600');
+  res.setHeader('Content-Type', mime);
+  res.sendFile(subject.coverImage, { root: uploadDir, cacheControl: false }, error => {
+    if (!error || error.code === 'ECONNABORTED') return;
+    next(error);
+  });
+});
+
+app.post('/api/subjects/:id/cover', parseUpload, async (req, res) => {
+  const file = req.file;
+  const subject = await update(async (draft, addedFiles) => {
+    const record = find(draft.subjects, req.params.id);
+    if (file) {
+      addedFiles.push(file.path);
+      const mime = await detectImageMime(file.path);
+      if (!mime) invalid('Upload a PNG, JPEG, GIF, or WebP image for the subject cover.');
+      await syncFile(file.path);
+      record.coverImage = file.filename;
+      return record;
+    }
+    const body = object(req.body);
+    record.coverImage = coverImageField(body.coverImage, { currentCover: record.coverImage });
+    return record;
+  });
+  res.json(subject);
+});
+
+app.delete('/api/subjects/:id/cover', async (req, res) => {
+  const subject = await update(draft => {
+    const record = find(draft.subjects, req.params.id);
+    record.coverImage = null;
+    return record;
+  });
+  res.json(subject);
+});
+
 async function previewType(file, name) {
   const handle = await open(file, 'r');
   const bytes = Buffer.alloc(12);
@@ -1915,7 +2016,17 @@ const editSettings = async (req, res) => {
     const studyGoals = body.studyGoals !== undefined
       ? { ...defaultStudyGoals(), ...previous.studyGoals, ...object(body.studyGoals) }
       : previous.studyGoals;
-    draft.settings = settingsFields({ ...previous, ...body, ambientVolumes, studyGoals });
+    let themePreset = previous.themePreset ?? presetForLegacyTheme(previous.theme);
+    let theme = previous.theme ?? themeModeForPreset(themePreset);
+    if (body.themePreset !== undefined) {
+      themePreset = choice(body.themePreset, themePresets, 'theme preset');
+      theme = themeModeForPreset(themePreset);
+    } else if (body.theme !== undefined) {
+      theme = choice(body.theme, ['light', 'dark'], 'theme');
+      if (theme === 'light') themePreset = 'warm-paper';
+      else if (!isDarkThemePreset(themePreset)) themePreset = 'notion-dark';
+    }
+    draft.settings = settingsFields({ ...previous, ...body, theme, themePreset, ambientVolumes, studyGoals });
     return draft.settings;
   });
   res.json(settings);
@@ -1955,12 +2066,25 @@ app.get('/api/export', async (_req, res) => {
       const { storageName, ...fields } = metadata;
       return { ...fields, fileData: (await readFile(file)).toString('base64') };
     }
+    const subjects = [];
+    for (const item of workspace.subjects) {
+      if (isUploadedCover(item.coverImage)) {
+        const file = uploadPath(item.coverImage);
+        total += (await regularFile(file)).size;
+        if (total > maxBackupFiles) {
+          throw new RequestError(413, 'This workspace exceeds the 96 MB upload limit for JSON backups. Copy the data folder to create a backup.');
+        }
+        subjects.push({ ...item, coverImageData: (await readFile(file)).toString('base64') });
+      } else {
+        subjects.push(item);
+      }
+    }
     const resources = [];
     for (const item of workspace.resources) resources.push(item.type === 'file' ? await exportFile(item) : item);
     const inbox = [];
     for (const item of workspace.inbox) inbox.push(item.type === 'file' ? { ...item, fileMeta: await exportFile(item.fileMeta) } : item);
     const { retiredStudyTargets, ...fields } = workspace;
-    return { ...fields, resources, inbox };
+    return { ...fields, subjects, resources, inbox };
   });
   res.attachment('study-desk-backup.json').json(backup);
 });
@@ -1983,10 +2107,35 @@ function importRecords(input, label, fields) {
 
 async function restoreWorkspace(input, draft, addedFiles, snapshotName) {
   if (input.version !== version) invalid('This backup version is unsupported.');
+  const fileSources = new Map();
+  function restoreFile(source) {
+    const metadata = { originalName: fileName(source.originalName), storageName: randomUUID() };
+    fileSources.set(metadata.storageName, source);
+    return metadata;
+  }
+  const rawSettings = object(snapshotName ? input.settings ?? {} : input.settings);
+  const restoredPreset = rawSettings.themePreset ?? presetForLegacyTheme(rawSettings.theme ?? 'light');
   const restored = {
     version,
-    subjects: importRecords(input.subjects, 'Subjects', subjectFields),
-    settings: settingsFields({ ...defaultSettings(), ...object(snapshotName ? input.settings ?? {} : input.settings) }),
+    subjects: importRecords(input.subjects, 'Subjects', item => {
+      const fields = subjectFields(item, null, { allowUploaded: true });
+      if (typeof item.coverImageData === 'string' || isUploadedCover(item.coverImage)) {
+        const nextStorage = randomUUID();
+        fileSources.set(nextStorage, {
+          storageName: item.coverImage,
+          fileData: item.coverImageData,
+          originalName: 'cover.img',
+        });
+        fields.coverImage = nextStorage;
+      }
+      return fields;
+    }),
+    settings: settingsFields({
+      ...defaultSettings(),
+      ...rawSettings,
+      theme: rawSettings.theme ?? themeModeForPreset(restoredPreset),
+      themePreset: restoredPreset,
+    }),
   };
   restored.tasks = importRecords(input.tasks, 'Tasks', item => ({
     ...taskFields(item, restored),
@@ -2008,12 +2157,6 @@ async function restoreWorkspace(input, draft, addedFiles, snapshotName) {
     quotes: uniqueRecords(focus.quotes, 'Quotes', quoteFields),
   };
   restored.studySessions = uniqueRecords(input.studySessions ?? [], 'Study sessions', sessionFields);
-  const fileSources = new Map();
-  function restoreFile(source) {
-    const metadata = { originalName: fileName(source.originalName), storageName: randomUUID() };
-    fileSources.set(metadata.storageName, source);
-    return metadata;
-  }
   restored.resources = importRecords(input.resources, 'Resources', item => {
     const type = choice(item.type, ['link', 'file'], 'resource type');
     const fields = resourceFields(item, restored, type);

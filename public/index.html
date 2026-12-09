@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="light" data-theme-preset="warm-paper" data-font="sans">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -40,7 +40,10 @@
         <nav id="subject-nav" aria-label="Subjects"></nav>
         <div class="sidebar-footer">
           <a href="#/settings" class="nav-link" data-nav="settings" title="Settings"><i data-lucide="settings" aria-hidden="true"></i><span>Settings</span></a>
-          <button type="button" id="theme-toggle" class="nav-link" data-action="theme" title="Toggle dark mode" aria-label="Toggle dark mode" aria-pressed="false"></button>
+          <div class="appearance-menu-wrap">
+            <button type="button" id="appearance-toggle" class="nav-link" data-action="appearance-toggle" title="Appearance &amp; Typography" aria-label="Appearance &amp; Typography" aria-haspopup="true" aria-expanded="false" aria-controls="appearance-popover"></button>
+            <section id="appearance-popover" class="appearance-popover" aria-label="Appearance settings" hidden></section>
+          </div>
           <p class="local-status"><span class="status-dot"></span><span>Stored on this device</span></p>
         </div>
       </aside>
@@ -101,6 +104,7 @@
     </dialog>
     <dialog id="editor" aria-labelledby="dialog-heading"></dialog>
     <dialog id="templates-dialog" aria-labelledby="templates-dialog-heading"></dialog>
+    <dialog id="cover-dialog" aria-labelledby="cover-dialog-heading"></dialog>
     <dialog id="knowledge-dialog" aria-labelledby="knowledge-title"></dialog>
     <datalist id="workspace-tags"></datalist>
     <dialog id="command-palette" aria-label="Command palette">
@@ -112,6 +116,7 @@
       <ul id="command-results" role="listbox" aria-label="Results"></ul>
       <p id="command-empty" role="status" hidden>No matches. Try a subject, task, or material title.</p>
     </dialog>
+    <aside id="global-mini-timer" class="global-mini-timer" aria-label="Active Focus Timer" hidden></aside>
     <div class="toast" id="toast" role="status" aria-live="polite" popover="manual" hidden></div>
   </body>
 </html>

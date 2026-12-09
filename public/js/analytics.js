@@ -2,6 +2,7 @@ import { request } from './api.js';
 import { manualSessionForm, openEditor, studyTasks } from './forms.js';
 import { computeWeeklyReviewStats, isoWeekKey, shiftIsoWeek } from './retention.js';
 import { dayMs, durationLabel, methods, studyDate } from './study.js';
+import { computeWorkspaceXP } from './theme-xp-model.js';
 import { action, colors, html, icon, option, subjectMark, subjectUrl } from './ui.js';
 import { pageHeading, studyGoalRings } from './views.js';
 
@@ -278,6 +279,63 @@ function weeklyReviewPanel(data, weekKey, currentWeekKey) {
   return switcher + metrics + subjectBalance + reflection;
 }
 
+function workspaceXpSection(data) {
+  const ws = computeWorkspaceXP(data);
+  const subjectRows = ws.bySubject.length
+    ? '<ul class="xp-subject-grid">' + ws.bySubject.map(entry => {
+        const tone = Object.hasOwn(colors, entry.subject.color) ? entry.subject.color : 'gray';
+        return '<li class="xp-subject-row tone-' + tone + '">' +
+          '<div class="xp-subject-head">' +
+            '<a href="' + subjectUrl(entry.subject.id) + '" class="xp-subject-link">' +
+              subjectMark(entry.subject, 'small-mark') +
+              '<strong>' + html(entry.subject.name) + '</strong>' +
+            '</a>' +
+            '<div class="xp-subject-badges">' +
+              '<span class="xp-level-badge">' + icon('award') + '<span>Lv. ' + entry.level + '</span></span>' +
+              '<span class="xp-total-num">' + entry.totalXP.toLocaleString() + ' XP</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="xp-progress-track" role="progressbar" aria-valuenow="' + entry.progressPercent +
+            '" aria-valuemin="0" aria-valuemax="100" aria-label="' + html(entry.subject.name) + ' Level ' + entry.level + ' progress">' +
+            '<span style="width:' + entry.progressPercent + '%"></span>' +
+          '</div>' +
+          '<div class="xp-subject-foot">' +
+            '<span>' + entry.xpIntoLevel + ' / ' + entry.xpForNextLevel + ' XP to Lv. ' + (entry.level + 1) + '</span>' +
+            '<span>' + entry.focusMinutes + 'm focus · ' + entry.completedTasks + ' tasks · ' + entry.completedSubtasks + ' subtasks</span>' +
+          '</div>' +
+        '</li>';
+      }).join('') + '</ul>'
+    : '<p class="study-muted">Create subjects and log study sessions or complete tasks to build Subject XP.</p>';
+
+  return '<section class="study-panel workspace-xp-panel" aria-labelledby="workspace-xp-heading">' +
+    '<div class="workspace-xp-summary">' +
+      '<div class="workspace-xp-hero">' +
+        '<span class="workspace-level-emblem">' + icon('award') + '<strong>Lv. ' + ws.level + '</strong></span>' +
+        '<div class="workspace-xp-copy">' +
+          '<div class="workspace-xp-title-row">' +
+            '<h2 id="workspace-xp-heading">Workspace Level &amp; Subject Mastery</h2>' +
+            '<span class="badge">' + ws.totalXP.toLocaleString() + ' Total XP</span>' +
+          '</div>' +
+          '<div class="xp-bar-meta">' +
+            '<span>' + ws.xpIntoLevel + ' / ' + ws.xpForNextLevel + ' XP toward Level ' + (ws.level + 1) + '</span>' +
+            '<strong>' + ws.progressPercent + '%</strong>' +
+          '</div>' +
+          '<div class="xp-progress-track workspace-xp-track" role="progressbar" aria-valuenow="' + ws.progressPercent +
+            '" aria-valuemin="0" aria-valuemax="100" aria-label="Workspace level progress">' +
+            '<span style="width:' + ws.progressPercent + '%"></span>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="workspace-xp-sources">' +
+        '<span><strong>' + ws.focusXP.toLocaleString() + ' XP</strong><small>' + ws.focusMinutes + 'm focus (×2)</small></span>' +
+        '<span><strong>' + ws.taskXP.toLocaleString() + ' XP</strong><small>' + ws.completedTasks + ' tasks (×25)</small></span>' +
+        '<span><strong>' + ws.subtaskXP.toLocaleString() + ' XP</strong><small>' + ws.completedSubtasks + ' subtasks (×5)</small></span>' +
+      '</div>' +
+    '</div>' +
+    subjectRows +
+  '</section>';
+}
+
 export function createAnalytics({ main, getData, mutate, render, notify }) {
   let range = 12;
   let selected = '';
@@ -429,6 +487,7 @@ export function createAnalytics({ main, getData, mutate, render, notify }) {
       const body = tab === 'weekly'
         ? weeklyReviewPanel(data, weekKey, currentWeekKey)
         : studyGoalRings(data, { editing: editingGoals }) +
+          workspaceXpSection(data) +
           summaryCards(sessions.reduce((sum, item) => sum + item.durationMinutes, 0), daily.get(today)?.minutes ?? 0,
             studyStreaks(daily, today)) +
           heatmap(daily, subjects, today, start, range, selected) +
