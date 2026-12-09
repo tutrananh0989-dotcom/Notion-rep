@@ -5,6 +5,8 @@ import { constants } from 'node:fs';
 import { copyFile, lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createLocalBackups } from './local-backups.js';
+import { exportSubjectMarkdown } from './subject-markdown.js';
 import { sequenceTasks } from './public/js/roadmap-order.js';
 import { methods, studyDate, youtubeId } from './public/js/study.js';
 import { capturedUrl, fileKind, maxTagLength, normalizeTag, readingStatuses } from './public/js/knowledge.js';
@@ -29,6 +31,7 @@ const storagePattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9
 const defaultAmbientVolumes = () => ({ brownNoise: 0, rain: 0, whiteNoise: 0 });
 const defaultSettings = () => ({
   theme: 'light',
+  backupRetentionDays: 7,
   sidebarCollapsed: false,
   dailyCapacityMinutes: 240,
   ambientVolumes: defaultAmbientVolumes(),
@@ -317,6 +320,7 @@ function settingsFields(data) {
   const dailyCapacityMinutes = wholeNumber(data.dailyCapacityMinutes ?? 240, 1, 1440, 'Daily capacity minutes');
   return {
     theme: choice(data.theme, ['light', 'dark'], 'theme'),
+    backupRetentionDays: wholeNumber(data.backupRetentionDays ?? 7, 1, Number.MAX_SAFE_INTEGER, 'Daily backups to keep'),
     sidebarCollapsed: data.sidebarCollapsed,
     dailyCapacityMinutes,
     ambientVolumes: ambientVolumesFields(data.ambientVolumes),
@@ -652,6 +656,7 @@ async function syncFile(file) {
 }
 
 await mkdir(uploadDir, { recursive: true });
+const backups = createLocalBackups(dataDir, state => storedFiles(state).map(file => uploadPath(file.storageName)));
 let workspace;
 try {
   workspace = JSON.parse(await readFile(workspaceFile, 'utf8'));
@@ -660,6 +665,7 @@ try {
   workspace = starterWorkspace();
   await writeWorkspace(workspace);
 }
+await backups.ensureDaily(wholeNumber(workspace.settings?.backupRetentionDays ?? 7, 1, Number.MAX_SAFE_INTEGER, 'Daily backups to keep'));
 const needsAmbientMigration = !workspace.settings?.ambientVolumes ||
   typeof workspace.settings.ambientVolumes !== 'object' ||
   ['brownNoise', 'rain', 'whiteNoise'].some(key => workspace.settings.ambientVolumes[key] == null);
@@ -669,7 +675,7 @@ const needsGoalsMigration = !workspace.settings?.studyGoals ||
 if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus == null || workspace.studySessions == null ||
   workspace.inbox == null || workspace.dailyPlans == null || !Array.isArray(workspace.parkingLot) ||
   !Array.isArray(workspace.reviewQueue) || !Array.isArray(workspace.weeklyReviews) ||
-  workspace.settings == null || workspace.settings.dailyCapacityMinutes == null || needsAmbientMigration || needsGoalsMigration ||
+  workspace.settings?.backupRetentionDays == null || workspace.settings.dailyCapacityMinutes == null || needsAmbientMigration || needsGoalsMigration ||
   [...workspace.tasks, ...workspace.resources].some(item => item.tags == null) ||
   workspace.tasks.some(item => !Array.isArray(item.subtasks) || item.recurrence === undefined) ||
   workspace.resources.some(item => item.readingStatus == null) ||
@@ -699,6 +705,7 @@ if (!workspace.workspaceId || workspace.roadmapOrder == null || workspace.focus 
   workspace.settings = {
     ...defaultSettings(),
     ...workspace.settings,
+    backupRetentionDays: workspace.settings?.backupRetentionDays ?? 7,
     dailyCapacityMinutes: workspace.settings?.dailyCapacityMinutes ?? 240,
     ambientVolumes: ambientVolumesFields({
       ...defaultAmbientVolumes(),
@@ -742,6 +749,7 @@ function update(operation) {
     let result;
     try {
       result = await operation(draft, addedFiles);
+      await backups.ensureDaily(workspace.settings.backupRetentionDays);
       await writeWorkspace(draft);
     } catch (error) {
       await Promise.all(addedFiles.map(removeFile));
@@ -749,8 +757,17 @@ function update(operation) {
     }
     const keep = new Set(storedFiles(draft).map(file => file.storageName));
     const removed = storedFiles(workspace).filter(file => !keep.has(file.storageName));
+    const retentionChanged = workspace.settings.backupRetentionDays !== draft.settings.backupRetentionDays;
     workspace = draft;
     await Promise.all(removed.map(file => removeFile(uploadPath(file.storageName))));
+    if (retentionChanged) {
+      try {
+        await backups.ensureDaily(draft.settings.backupRetentionDays);
+      } catch (error) {
+        // The workspace has committed. Retry the new retention policy on the next write.
+        console.error('Could not apply backup retention:', error);
+      }
+    }
     return result;
   });
 }
@@ -758,7 +775,7 @@ function update(operation) {
 function storedFiles(data) {
   return [
     ...data.resources.filter(item => item.type === 'file'),
-    ...data.inbox.filter(item => item.type === 'file').map(item => item.fileMeta),
+    ...(data.inbox ?? []).filter(item => item.type === 'file').map(item => item.fileMeta),
   ];
 }
 
@@ -850,6 +867,35 @@ app.post('/api/import', jsonBackup, async (req, res) => {
 });
 app.use('/api', express.json({ limit: '512kb' }));
 app.get('/api/workspace', (_req, res) => res.json(publicWorkspace(workspace)));
+
+app.get('/api/backups', async (_req, res) => res.json(await queue(backups.list)));
+app.post('/api/backups/now', async (_req, res) => {
+  res.status(201).json(await queue(async () => {
+    await backups.ensureDaily(workspace.settings.backupRetentionDays);
+    return backups.snapshot('workspace');
+  }));
+});
+app.get('/api/backups/:filename/download', async (req, res) => {
+  const bytes = await queue(() => backups.read(req.params.filename));
+  res.attachment(req.params.filename).type('application/json').send(bytes);
+});
+app.post('/api/backups/:filename/restore', async (req, res) => {
+  const { filename } = req.params;
+  const restored = await update(async (draft, addedFiles) => {
+    const bytes = await backups.read(filename);
+    let input;
+    try { input = JSON.parse(bytes); } catch { invalid('The snapshot contains invalid JSON.'); }
+    await restoreWorkspace(object(input), draft, addedFiles, filename);
+    await backups.snapshot('pre-restore');
+    return draft;
+  });
+  res.json(publicWorkspace(restored));
+});
+app.get('/api/subjects/:id/export-md', (req, res) => {
+  const subject = find(workspace.subjects, req.params.id);
+  const { filename, markdown } = exportSubjectMarkdown(subject, workspace);
+  res.attachment(filename).type('text/markdown').send(markdown);
+});
 
 app.post('/api/workspace/:action', async (req, res) => {
   const action = choice(req.params.action, ['sample', 'reset'], 'workspace action');
@@ -1589,14 +1635,17 @@ function importRecords(input, label, fields) {
   return uniqueRecords(input, label, item => ({ ...fields(item), createdAt: timestamp(item.createdAt) }));
 }
 
-async function restoreWorkspace(input, draft, addedFiles) {
+async function restoreWorkspace(input, draft, addedFiles, snapshotName) {
   if (input.version !== version) invalid('This backup version is unsupported.');
   const restored = {
     version,
     subjects: importRecords(input.subjects, 'Subjects', subjectFields),
-    settings: settingsFields({ ...defaultSettings(), ...object(input.settings) }),
+    settings: settingsFields({ ...defaultSettings(), ...object(snapshotName ? input.settings ?? {} : input.settings) }),
   };
-  restored.tasks = importRecords(input.tasks, 'Tasks', item => taskFields(item, restored));
+  restored.tasks = importRecords(input.tasks, 'Tasks', item => ({
+    ...taskFields(item, restored),
+    ...(item.completedAt ? { completedAt: timestamp(item.completedAt) } : {}),
+  }));
   restored.dailyPlans = dailyPlansMapFields(input.dailyPlans ?? {}, restored.tasks);
   restored.parkingLot = importRecords(input.parkingLot ?? [], 'Parking lot', parkingLotFields);
   restored.roadmapOrder = input.roadmapOrder ?? [];
@@ -1644,7 +1693,7 @@ async function restoreWorkspace(input, draft, addedFiles) {
     const destination = uploadPath(metadata.storageName);
     let bytes;
     let original;
-    if (typeof source.fileData === 'string') {
+    if (!snapshotName && typeof source.fileData === 'string') {
       bytes = Buffer.from(source.fileData, 'base64');
       if (bytes.length > maxFileSize || bytes.toString('base64') !== source.fileData) {
         invalid('Invalid attachment data for ' + metadata.originalName + '.');
@@ -1653,11 +1702,13 @@ async function restoreWorkspace(input, draft, addedFiles) {
     } else {
       // A copy of workspace.json can also be imported when its uploads exist locally.
       original = uploadPath(source.storageName);
+      if (snapshotName) original = await backups.attachment(snapshotName, original);
       metadata.size = (await regularFile(original)).size;
+      if (snapshotName && source.size != null && source.size !== metadata.size) invalid('Attachment size mismatch for ' + metadata.originalName + '.');
       if (metadata.size > maxFileSize) invalid('Attachment exceeds 25 MB.');
     }
     total += metadata.size;
-    if (total > maxBackupFiles) throw new RequestError(413, 'JSON backups support up to 96 MB of uploaded files.');
+    if (!snapshotName && total > maxBackupFiles) throw new RequestError(413, 'JSON backups support up to 96 MB of uploaded files.');
     addedFiles.push(destination);
     if (bytes) {
       await writeFile(destination, bytes, { flag: 'wx', mode: 0o600, flush: true });
@@ -1666,7 +1717,13 @@ async function restoreWorkspace(input, draft, addedFiles) {
       await syncFile(destination);
     }
   }
-  Object.assign(draft, restored, { workspaceId: randomUUID(), retiredStudyTargets: [] });
+  const retired = snapshotName ? input.retiredStudyTargets ?? [] : [];
+  if (!Array.isArray(retired)) invalid('Invalid retired study targets.');
+  const retiredStudyTargets = retired.map(item => ({
+    subjectId: identifier(object(item).subjectId, 'subject'),
+    taskId: item.taskId == null ? null : identifier(item.taskId, 'task'),
+  }));
+  Object.assign(draft, restored, { workspaceId: randomUUID(), retiredStudyTargets });
   return draft;
 }
 

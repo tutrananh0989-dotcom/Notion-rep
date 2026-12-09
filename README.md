@@ -49,6 +49,12 @@ The first launch creates `data/workspace.json` with sample subjects and tasks. U
 
 **Portable backup.** In Settings, choose **Export JSON** and keep the downloaded file outside the project. To restore it, choose **Import JSON**, select the backup, and confirm **Restore workspace**. The backup includes the Inbox, subjects, tasks, materials and uploaded files, tags, reading statuses, roadmap order, saved settings, and completed study sessions. A running or paused timer lives in the browser tab. Finish a session before backing up if you want it in your history.
 
+**Local snapshots.** Open **Settings → Backups & Data Safety** to create, download, or restore a snapshot. Startup and the first workspace write on a new local day save the current JSON in `data/backups/`. The default retention is seven daily snapshots. Changing **Daily backups to keep** applies immediately. Manual and pre-restore snapshots stay until you remove them. Restore asks for confirmation and saves the current workspace before replacing it.
+
+Each snapshot JSON contains workspace records and file references. Its adjacent `.json.files/` directory holds the referenced uploads, so a local restore can recover deleted attachments. Keep these together when copying snapshots. **Download** saves the JSON alone. **Export JSON** bundles the current workspace and attachments into one portable file.
+
+**Subject Markdown.** Choose **Export .md** in a subject header for its saved notes, task checklist in roadmap order, materials index, and logged study time. The file index includes original filenames, reading status, and tags.
+
 **Folder backup.** Stop the server with Ctrl+C and copy the entire `data/` folder to a dated backup folder. Keep `workspace.json` and `uploads/` together. To restore, stop the server, move the current data folder aside, copy the backed-up folder into its place, and run `npm start`. Open a subject and one of its uploaded materials to check the restore. If you set `STUDY_DESK_DATA_DIR`, use that directory in place of `data/`. Use a folder backup when uploads exceed the 96 MB combined JSON backup limit. Each upload supports up to 25 MB.
 
 ## API
@@ -64,5 +70,7 @@ Use `PATCH /api/tasks/:id` and `PATCH /api/resources/:id` to replace an item's `
 `PATCH /api/focus` updates loop, volume, or mute settings. Use `POST /api/focus/playlist` and `POST /api/focus/quotes` to add entries, then `PATCH` or `DELETE` on their `/:id` routes. Use `PATCH /api/focus/playlist/:id/move` with an `offset` of 1 or -1 to reorder. `POST /api/study-sessions` logs a session. Retrying an identical session with the same ID returns the saved record. Workspace backups include these records.
 
 Use `/api/settings` to read, update, or reset preferences. Use `GET /api/export` to download a backup and `POST /api/import` with a JSON body to restore one.
+
+`GET /api/backups` lists snapshot filenames, creation timestamps, and JSON sizes in bytes. `POST /api/backups/now` saves a manual snapshot and returns its metadata. Use `GET /api/backups/:filename/download` to download the JSON or `POST /api/backups/:filename/restore` to restore it and receive the restored workspace. Set `backupRetentionDays` to a positive integer with `PATCH /api/settings`. Use `GET /api/subjects/:id/export-md` to download a subject as Markdown.
 
 `POST /api/workspace/sample` and `POST /api/workspace/reset` replace the workspace and require `{"confirm":true}`. Both return the new workspace. Invalid input returns a JSON error with a 4xx status. An unknown item ID returns 404.

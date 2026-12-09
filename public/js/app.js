@@ -11,7 +11,7 @@ import { createReviewActions, dueReviewCount, reviewPage } from './review.js';
 import { roadmapDrawer, roadmapDrawerMeta, roadmapPage, roadmapTasks } from './roadmap.js';
 import { subtaskManager, todayActionCount, todayPage } from './today.js';
 import { action, dateKey, empty, hideToast, html, icon, iconAction, notify, refreshIcons, subjectMark, subjectUrl } from './ui.js';
-import { allTasks, dashboard, materialList, settingsPage, subjectPage, tagsPage, taskList, taskPage } from './views.js';
+import { allTasks, backupRows, dashboard, materialList, settingsPage, subjectPage, tagsPage, taskList, taskPage } from './views.js';
 
 const main = document.querySelector('main');
 const subjectNav = document.querySelector('#subject-nav');
@@ -216,6 +216,7 @@ function render() {
     page.innerHTML = content || empty('book-open', 'This item is missing', 'It may have been removed from the workspace.',
       '<a class="button" href="#/">Go to dashboard</a>');
     if (split) preview.sync(subject, split);
+    if (current.section === 'settings') loadBackups(page.querySelector('#backup-list'));
   }
   if (captureDraft) {
     const capture = main.querySelector('#capture-content');
@@ -386,6 +387,27 @@ function confirmDelete(collection, item) {
 
 function setSettings(fields) {
   return mutate(() => request('/settings', { method: 'PATCH', body: fields }), 'Settings saved.');
+}
+
+async function loadBackups(list) {
+  try {
+    const rows = await request('/backups');
+    if (!list.isConnected) return;
+    list.innerHTML = backupRows(rows);
+    refreshIcons();
+  } catch (error) {
+    list.innerHTML = '<div class="setting-row"><p>' + html(error.message) + '</p>' + action('Try again', 'reload') + '</div>';
+  }
+}
+
+function restoreSnapshot(filename) {
+  openEditor({
+    title: 'Restore snapshot?', submit: 'Restore workspace', danger: true,
+    content: '<p class="dialog-note full-field">Restore <strong>' + html(filename) +
+      '</strong>? This replaces your workspace and clears the current timer. A pre-restore snapshot saves your current data first.</p>',
+    onSubmit: () => mutate(() => request('/backups/' + encodeURIComponent(filename) + '/restore', { method: 'POST' }),
+      'Workspace restored.', undefined, true),
+  });
 }
 
 function replaceWorkspace(action) {
@@ -595,6 +617,15 @@ const actions = {
   },
   theme: () => data && setSettings({ theme: data.settings.theme === 'dark' ? 'light' : 'dark' }),
   'set-theme': theme => setSettings({ theme }),
+  'backup-now': async (_id, button) => {
+    button.disabled = true;
+    try {
+      await mutate(() => request('/backups/now', { method: 'POST' }), 'Snapshot saved.');
+    } finally {
+      button.disabled = false;
+    }
+  },
+  'restore-snapshot': restoreSnapshot,
   'new-subject': () => editSubject(),
   'edit-subject': id => editSubject(data.subjects.find(item => item.id === id)),
   'new-task': id => editTask(null, id),
@@ -1028,6 +1059,15 @@ document.addEventListener('submit', async event => {
       notify(error.message, true);
     } finally {
       delete form.dataset.saving;
+    }
+    return;
+  }
+  if (event.target.id === 'backup-retention-form') {
+    event.preventDefault();
+    try {
+      await setSettings({ backupRetentionDays: Number(event.target.elements.days.value) });
+    } catch (error) {
+      notify(error.message, true);
     }
     return;
   }

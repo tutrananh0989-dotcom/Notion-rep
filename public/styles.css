@@ -268,6 +268,8 @@ main:focus { outline: none; }
 .setting-panel { padding: 0; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 13px; padding: 15px; border-bottom: 1px solid var(--border); }
 .setting-row:last-child { border-bottom: 0; }
+.backup-row { flex-wrap: wrap; }
+.backup-row h3 { overflow-wrap: anywhere; }
 .setting-row p { margin-top: 3px; color: var(--muted); font-size: 13px; }
 .segmented { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--hover); }
 .segmented button { display: inline-flex; align-items: center; gap: 5px; padding: 5px 8px; border-radius: 5px; font-size: 12px; font-weight: 660; }

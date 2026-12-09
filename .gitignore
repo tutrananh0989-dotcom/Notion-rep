@@ -1,3 +1,7 @@
 node_modules/
+# All local workspace data, including snapshots and their attachment copies.
+data/workspace.json
+data/uploads/
+data/backups/
 data/
 npm-debug.log*

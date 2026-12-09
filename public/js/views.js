@@ -269,7 +269,9 @@ export function subjectPage(data, subject, tab, filters, split, uiState = {}) {
     return '<a href="' + subjectUrl(subject.id, key) + '"' + (tab === key ? ' aria-current="page"' : '') +
       '>' + icon(glyph) + html(label) + '</a>';
   }).join('');
-  const controls = action('Edit subject', 'edit-subject', { glyph: 'pencil', id: subject.id });
+  const controls = '<div class="page-heading-actions"><a class="button" download href="/api/subjects/' +
+    encodeURIComponent(subject.id) + '/export-md">' + icon('download') + ' Export .md</a>' +
+    action('Edit subject', 'edit-subject', { glyph: 'pencil', id: subject.id }) + '</div>';
   const heading = pageHeading(subject.name, subject.description, { art: subjectMark(subject, 'large-mark'), controls });
   const content = {
     tasks: () => taskFilters(filters, subject.id) + '<div id="task-list">' + taskList(data, filters, subject.id, uiState) + '</div>',
@@ -334,6 +336,18 @@ export function tagsPage(data, selected) {
       empty('tag', 'Nothing uses this tag', 'Choose another tag to see its items.') : '');
 }
 
+export function backupRows(backups) {
+  if (!backups.length) return '<div class="setting-row"><p>No snapshots saved yet.</p></div>';
+  const labels = { daily: 'Daily', manual: 'Manual', 'pre-restore': 'Before restore' };
+  return backups.map(({ filename, size, createdAt, kind }) => {
+    return '<div class="setting-row backup-row"><div><h3>' + html(filename) + '</h3><p>' + labels[kind] + ' · ' +
+      '<time datetime="' + html(createdAt) + '">' + html(new Date(createdAt).toLocaleString()) + '</time> · ' +
+      html(sizeLabel(size)) + '</p></div><div class="page-heading-actions">' +
+      '<a class="button" download href="/api/backups/' + encodeURIComponent(filename) + '/download">' + icon('download') +
+      ' Download</a>' + action('Restore', 'restore-snapshot', { id: filename }) + '</div></div>';
+  }).join('');
+}
+
 export function settingsPage(settings) {
   const dark = settings.theme === 'dark';
   const capacity = settings.dailyCapacityMinutes ?? 240;
@@ -351,7 +365,14 @@ export function settingsPage(settings) {
     '<input id="settings-capacity-input" name="dailyCapacityMinutes" type="number" min="1" max="1440" step="15" value="' +
     html(capacity) + '" required><span class="capacity-unit">min</span>' +
     '<button type="submit" class="button primary compact-btn">Save</button></form></div></div></section>' +
-    '<section class="setting-section"><h2>Backup and restore</h2><div class="setting-panel"><div class="setting-row">' +
+    '<section class="setting-section"><h2>Backups &amp; Data Safety</h2><div class="setting-panel"><div class="setting-row">' +
+    '<div><h3>Local snapshots</h3><p>Save a copy now, or restore a previous workspace and its local files.</p></div>' +
+    action('Backup Now', 'backup-now', { glyph: 'plus' }) + '</div><div class="setting-row">' +
+    '<div><h3><label for="backup-retention">Daily backups to keep</label></h3><p>Manual and pre-restore snapshots are kept separately.</p></div>' +
+    '<form id="backup-retention-form" class="capacity-inline-form"><input id="backup-retention" name="days" type="number" ' +
+    'min="1" step="1" required value="' + html(settings.backupRetentionDays) + '"><button class="button" type="submit">Save</button></form></div>' +
+    '<div id="backup-list" aria-live="polite"><div class="setting-row"><p>Loading snapshots…</p></div></div></div></section>' +
+    '<section class="setting-section"><h2>Portable backup</h2><div class="setting-panel"><div class="setting-row">' +
     '<div><h3>Export workspace</h3><p>Download a JSON backup of your workspace, including study history and uploaded files.</p></div>' +
     action('Export JSON', 'export', { glyph: 'download' }) + '</div><div class="setting-row">' +
     '<div><h3>Restore workspace</h3><p>Choose a JSON backup to replace the current workspace.</p></div>' +

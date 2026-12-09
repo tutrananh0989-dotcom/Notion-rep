@@ -5,6 +5,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { studyDate } from '../public/js/study.js';
 
 let directory, server, origin;
 before(async () => {
@@ -43,6 +44,95 @@ async function api(method, route, status, body) {
   if (status >= 400) assert.equal(typeof result.error, 'string');
   return result;
 }
+
+test('daily backups rotate on startup and writes, while manual and safety snapshots restore deleted attachments', async () => {
+  const dir = path.join(directory, 'backups');
+  const daily = 'workspace-' + studyDate() + '.json';
+  const disk = () => readFile(path.join(directory, 'workspace.json'), 'utf8');
+  const download = name => fetch(origin + '/api/backups/' + name + '/download');
+  const restore = (name, status = 200) => api('POST', '/backups/' + name + '/restore', status);
+  assert.equal(await (await download(daily)).text(), await disk());
+  const sample = await api('POST', '/workspace/sample', 200, { confirm: true });
+  const sampled = await disk();
+  const [first, second] = await Promise.all([api('POST', '/backups/now', 201), api('POST', '/backups/now', 201)]);
+  assert.notEqual(first.filename, second.filename);
+  const response = await download(first.filename);
+  assert.match(response.headers.get('content-disposition'), /attachment/);
+  assert.equal(await response.text(), sampled);
+  assert.equal(first.size, Buffer.byteLength(sampled));
+  assert.ok(Number.isFinite(Date.parse(first.createdAt)));
+
+  // Simulate a new day's first write by removing today's managed snapshot.
+  await rm(path.join(dir, daily));
+  await api('POST', '/workspace/reset', 200, { confirm: true });
+  const reset = await disk();
+  assert.equal(await (await download(daily)).text(), sampled);
+  assert.deepEqual(await readdir(path.join(directory, 'uploads')), []);
+  const restored = await restore(first.filename);
+  assert.deepEqual(restored.resources, sample.resources);
+  assert.deepEqual(restored.studySessions, sample.studySessions);
+  const worksheet = restored.resources.find(r => r.type === 'file');
+  assert.match(await (await fetch(origin + worksheet.fileUrl)).text(), /Graph traversal practice/);
+  const safety = (await api('GET', '/backups', 200)).find(b => b.filename.startsWith('pre-restore-'));
+  assert.equal(await (await download(safety.filename)).text(), reset);
+  assert.deepEqual((await restore(safety.filename)).subjects, []);
+
+  const before = await disk();
+  const invalid = 'workspace-2000-01-01-130000.json';
+  for (const contents of ['broken JSON', '{"version":1,"subjects":false}']) {
+    await writeFile(path.join(dir, invalid), contents);
+    await restore(invalid, 400);
+    assert.equal(await disk(), before);
+  }
+  for (const filename of ['..%2Fworkspace.json', '..%5Cworkspace.json', '%252e%252e%252fworkspace.json',
+    'workspace.json', first.filename + '%00', first.filename + '%3Astream']) {
+    await api('GET', '/backups/' + filename + '/download', 400);
+    await restore(filename, 400);
+  }
+  await restore('workspace-1999-01-02.json', 404);
+
+  for (let i = 1; i <= 8; i++) await writeFile(path.join(dir, 'workspace-2001-01-0' + i + '.json'), before);
+  await stopServer();
+  await startServer();
+  const dailyNames = async () => (await readdir(dir)).filter(name => /^workspace-\d{4}-\d{2}-\d{2}\.json$/.test(name)).sort();
+  assert.equal((await dailyNames()).length, 7);
+  await api('PATCH', '/settings', 400, { backupRetentionDays: 0 });
+  await api('PATCH', '/settings', 200, { backupRetentionDays: 2 });
+  assert.deepEqual(await dailyNames(), ['workspace-2001-01-08.json', daily]);
+  assert.equal(await (await download(first.filename)).text(), sampled);
+  assert.equal(await (await download(safety.filename)).text(), reset);
+  await api('POST', '/workspace/sample', 200, { confirm: true });
+});
+
+test('subject Markdown download includes saved notes, ordered checklists, local materials and scoped study totals', async () => {
+  const data = await api('POST', '/workspace/sample', 200, { confirm: true });
+  const subject = data.subjects[0];
+  const notes = 'Read **Chapter 2**.\n\n- First proof\n- Second proof';
+  await api('PATCH', '/subjects/' + subject.id, 200, { notes });
+  const response = await fetch(origin + '/api/subjects/' + subject.id + '/export-md');
+  assert.match(response.headers.get('content-disposition'), /data-structures\.md/);
+  assert.match(response.headers.get('content-type'), /text\/markdown/);
+  const md = await response.text();
+  assert.ok(md.startsWith('# ' + subject.name + '\n'));
+  assert.ok(md.includes(subject.description));
+  assert.ok(md.includes('## Notes\n\n' + notes));
+  assert.match(md, /Exported: \d{4}-\d{2}-\d{2}T/);
+  const tasks = data.tasks.filter(t => t.subjectId === subject.id);
+  assert.ok(md.includes('Completion: ' + tasks.filter(t => t.status === 'Done').length + ' of ' + tasks.length + ' tasks'));
+  assert.match(md, /## Tasks & Roadmap[\s\S]+### In Progress[\s\S]+### Not Started[\s\S]+### Done/);
+  for (const task of tasks) {
+    const line = md.split('\n').find(line => line.startsWith('- [' + (task.status === 'Done' ? 'x' : ' ') + '] ' + task.title));
+    for (const field of [task.priority, task.startDate, task.deadline, ...task.tags]) assert.ok(line.includes(field));
+    for (const sub of task.subtasks) assert.ok(md.includes('  - [' + (sub.done ? 'x' : ' ') + '] ' + sub.title));
+  }
+  assert.ok(md.includes('[Binary search tree visualizer](https://visualgo.net/en/bst)'));
+  assert.match(md, /graph-traversal\.md.*In Progress.*exam/);
+  assert.ok(!md.includes(data.tasks.find(t => t.subjectId !== subject.id).title));
+  const sessions = data.studySessions.filter(s => s.subjectId === subject.id);
+  assert.ok(md.includes('Logged focus minutes: ' + sessions.reduce((sum, s) => sum + s.durationMinutes, 0)));
+  assert.ok(md.includes('Sessions: ' + sessions.length));
+  await api('GET', '/subjects/missing/export-md', 404);
+});
 
 test('API collections, item routes and replacement reject invalid inputs without changing the workspace', async () => {
   const before = await api('GET', '/workspace', 200);
