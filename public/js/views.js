@@ -3,6 +3,7 @@ import {
   priorityBadge, recurrenceBadge, sizeLabel, statusBadge, statuses, subjectMark, subjectUrl,
 } from './ui.js';
 import { readingStatuses } from './knowledge.js';
+import { backlinksFooter } from './note-graph.js';
 import { materialUrl, parentSubject, readingBadge, tagCounts, tagEditor, tagLinks } from './knowledge-ui.js';
 import { isRecurring, recurrenceSummary } from './planner.js';
 import { computeGoalProgress } from './retention.js';
@@ -269,7 +270,8 @@ export function subjectPage(data, subject, tab, filters, split, uiState = {}) {
     return '<a href="' + subjectUrl(subject.id, key) + '"' + (tab === key ? ' aria-current="page"' : '') +
       '>' + icon(glyph) + html(label) + '</a>';
   }).join('');
-  const controls = '<div class="page-heading-actions"><a class="button" download href="/api/subjects/' +
+  const controls = '<div class="page-heading-actions"><button type="button" class="button" data-graph="' + html(subject.id) +
+    '">' + icon('share-2') + ' Knowledge Graph</button><a class="button" download href="/api/subjects/' +
     encodeURIComponent(subject.id) + '/export-md">' + icon('download') + ' Export .md</a>' +
     action('Edit subject', 'edit-subject', { glyph: 'pencil', id: subject.id }) + '</div>';
   const heading = pageHeading(subject.name, subject.description, { art: subjectMark(subject, 'large-mark'), controls });
@@ -278,19 +280,25 @@ export function subjectPage(data, subject, tab, filters, split, uiState = {}) {
     notes: () => {
       const noteQueued = (data.reviewQueue ?? []).some(entry => entry.refType === 'note' && entry.refId === subject.id);
       return '<form class="notes-panel" id="notes-form" data-id="' + html(subject.id) +
-        '"><div class="notes-panel-head"><label for="subject-notes">Subject notes</label>' +
+        '"><div class="notes-panel-head"><div><label for="subject-notes">Subject notes</label><h2>Knowledge Studio</h2></div>' +
         '<button type="button" class="button compact-review-btn' + (noteQueued ? ' is-queued' : '') +
         '" data-action="queue-subject-note" data-id="' + html(subject.id) + '">' + icon('brain') +
         '<span>' + (noteQueued ? 'In Review Queue' : 'Add to Review Queue') + '</span></button></div>' +
-        '<textarea id="subject-notes" name="notes" rows="12" maxlength="100000" ' +
-        'placeholder="Write your notes here. Plain text and Markdown are welcome.">' + html(subject.notes) +
-        '</textarea><div class="flex items-center justify-end notes-actions"><button class="button primary" type="submit">' +
+        '<div class="studio-toolbar"><div class="segmented" role="group" aria-label="Note mode">' +
+        '<button type="button" data-note-mode="write">Write</button><button type="button" data-note-mode="preview">Preview</button></div>' +
+        '<button type="button" class="button" data-recall>Quick Recall</button></div>' +
+        '<textarea id="subject-notes" name="notes" rows="12" maxlength="100000" aria-describedby="note-help" ' +
+        'placeholder="Write in Markdown…">' + html(subject.notes) +
+        '</textarea><article class="studio-markdown note-preview" aria-label="Note preview" hidden></article>' +
+        '<div class="notes-actions"><small id="note-help"><kbd>/</kbd> commands · <kbd>[[</kbd> workspace links</small>' +
+        '<button class="button primary" type="submit">' +
         icon('check') + ' Save notes</button></div></form>';
     },
     materials: () => materialList(data.resources.filter(item => item.subjectId === subject.id), data, subject, undefined,
       { status: filters.readingStatus }),
   };
-  return heading + '<nav class="tabs" aria-label="Subject views">' + nav + '</nav>' + (split ? '' : content[tab]());
+  return heading + '<nav class="tabs" aria-label="Subject views">' + nav + '</nav>' +
+    (split ? '' : content[tab]()) + backlinksFooter(data, subject);
 }
 
 export function taskPage(data, task, uiState = {}) {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -605,4 +606,36 @@ test('Retention upgrade: reviewQueue, weeklyReviews, and studyGoals migrate, val
   assert.deepEqual(restored.settings.studyGoals, { dailyMinutes: 90, weeklyMinutes: 600 });
   assert.equal(restored.reviewQueue.find(item => item.id === customItem.id).history.length, 3);
   assert.equal(restored.weeklyReviews.find(item => item.weekKey === '2026-W50').nextWeekFocus, 'Consistent daily 2h focus blocks');
+});
+
+test('Quick Recall grades persist across restart and both restore paths while notes export verbatim', async () => {
+  const { workspaceId } = await api('GET', '/workspace', 200);
+  const notes = 'Existing plain text.\n\nQ: First?\nA: Answer.';
+  const subject = await api('POST', '/subjects', 201, { name: 'Recall', notes });
+  assert.equal(subject.flashcardStats, undefined);
+  const id = createHash('sha256').update(JSON.stringify(['First?', 'Answer.'])).digest('hex');
+  const route = '/subjects/' + subject.id + '/flashcards/' + id + '/review';
+  const grade = { workspaceId, result: 'good', reviewedAt: '2026-12-09T09:00:00.000Z' };
+  await api('PUT', route, 409, { ...grade, workspaceId: 'old' });
+  await api('PUT', route, 400, { ...grade, result: 'invalid' });
+  await api('PUT', route.replace(id, '0'.repeat(64)), 409, grade);
+  assert.equal((await api('PUT', route, 200, grade)).streak, 1);
+  assert.equal((await api('PUT', route, 200, grade)).streak, 1);
+  assert.equal((await api('PUT', route, 200, { ...grade, reviewedAt: '2026-12-10' })).streak, 2);
+  const last = await api('PUT', route, 200, { ...grade, result: 'again', reviewedAt: '2026-12-11' });
+  assert.equal(last.streak, 0);
+  await api('PUT', route, 409, grade);
+  const snapshot = await api('POST', '/backups/now', 201);
+  const portable = await api('GET', '/export', 200);
+  await stopServer();
+  await startServer();
+  for (const state of [await api('GET', '/workspace', 200), await api('POST', '/import', 200, portable),
+    await api('POST', '/backups/' + snapshot.filename + '/restore', 200)]) {
+    const restored = state.subjects.find(s => s.id === subject.id);
+    assert.deepEqual(restored.flashcardStats, { [id]: last });
+    assert.equal(restored.notes, notes);
+  }
+  const markdown = await (await fetch(origin + '/api/subjects/' + subject.id + '/export-md')).text();
+  assert.ok(markdown.includes('## Notes\n\n' + notes));
+  await api('PATCH', '/subjects/' + subject.id, 400, { flashcardStats: { invalid: {} } });
 });

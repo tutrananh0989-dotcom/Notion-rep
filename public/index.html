@@ -8,6 +8,10 @@
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/study.css">
     <link rel="stylesheet" href="/knowledge.css">
+    <link rel="stylesheet" href="/studio.css">
+    <link rel="stylesheet" href="/vendor/katex/katex.min.css">
+    <script type="importmap">{"imports":{"marked":"/vendor/marked.js"}}</script>
+    <script async src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js" integrity="sha384-a1WQdjRj162i159OYq041X6I4K8NenkrI09LlPmiHg0YOb7CR+wJOraXwK9abpnE" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4" async></script>
     <script src="https://unpkg.com/lucide@0.546.0/dist/umd/lucide.min.js" async></script>
     <script type="module" src="/js/app.js"></script>
@@ -96,6 +100,7 @@
       </form>
     </dialog>
     <dialog id="editor" aria-labelledby="dialog-heading"></dialog>
+    <dialog id="knowledge-dialog" aria-labelledby="knowledge-title"></dialog>
     <datalist id="workspace-tags"></datalist>
     <dialog id="command-palette" aria-label="Command palette">
       <div class="command-search">

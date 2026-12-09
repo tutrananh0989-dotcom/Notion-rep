@@ -18,6 +18,14 @@ Choose **Preview** on a file to open it alongside the subject's notes. Use the w
 
 Add or remove tags from task and material rows that show an **Add tag** field. Type an existing tag to see suggestions. The **Tags** view lists counts and groups matching tasks, links, and files across subjects. Click a material's reading badge to cycle through **To Read**, **In Progress**, and **Reviewed**. The subject's **Materials** tab shows a reading status filter and the total reviewed count.
 
+## Knowledge Studio
+
+Open a subject’s **Notes** tab. **Write** edits the original Markdown and **Preview** renders it, including GFM tables and checklists, highlighted code, callouts, collapsible details, and KaTeX math. Use **Save notes** to commit your edits. Type `/` at the beginning of a line or after a space to insert a template. Use the arrow keys and Enter, or click a menu item.
+
+Type `[[` to find a subject, task, or material. Preview links open the matching item. When titles collide, autocomplete inserts a type and ID to preserve the selected destination. **Backlinks** lists incoming references. In **Knowledge Graph**, solid lines show note references and dashed lines show shared task or material tags. Click a node to highlight its neighbors, then double-click or choose **Open subject** to navigate.
+
+Write a `<details><summary>Question</summary>Answer</details>` block, or put `Q: Question` and `A: Answer` on consecutive lines. **Quick Recall** saves the current draft and opens the cards. Click or press Space to flip. Press **1** for Again or **2** for Good. Missed cards return at the end of the queue. Grades are saved per subject and per question/answer pair. Existing plain-text notes work without migration.
+
 ## Roadmap
 
 See active tasks across all subjects or filter to one subject. Auto-sequenced mode sorts by start date, deadline, and priority. When comparing either date, tasks missing that date sort after tasks that have it. In Manual mode, drag the grip or use the move buttons to save a custom order. That order is included in workspace backups.
@@ -70,6 +78,8 @@ Use `PATCH /api/tasks/:id` and `PATCH /api/resources/:id` to replace an item's `
 `PATCH /api/focus` updates loop, volume, or mute settings. Use `POST /api/focus/playlist` and `POST /api/focus/quotes` to add entries, then `PATCH` or `DELETE` on their `/:id` routes. Use `PATCH /api/focus/playlist/:id/move` with an `offset` of 1 or -1 to reorder. `POST /api/study-sessions` logs a session. Retrying an identical session with the same ID returns the saved record. Workspace backups include these records.
 
 Use `/api/settings` to read, update, or reset preferences. Use `GET /api/export` to download a backup and `POST /api/import` with a JSON body to restore one.
+
+`PUT /api/subjects/:id/flashcards/:cardId/review` records `result` (`again` or `good`), an ISO `reviewedAt` timestamp, and the current `workspaceId`. The card ID is the SHA-256 hex digest of the UTF-8 JSON array containing its trimmed question and answer. Replaying the same grade and timestamp is idempotent. The response contains `lastResult`, `streak`, and `reviewedAt`.
 
 `GET /api/backups` lists snapshot filenames, creation timestamps, and JSON sizes in bytes. `POST /api/backups/now` saves a manual snapshot and returns its metadata. Use `GET /api/backups/:filename/download` to download the JSON or `POST /api/backups/:filename/restore` to restore it and receive the restored workspace. Set `backupRetentionDays` to a positive integer with `PATCH /api/settings`. Use `GET /api/subjects/:id/export-md` to download a subject as Markdown.
 

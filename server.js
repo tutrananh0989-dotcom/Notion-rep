@@ -1,6 +1,7 @@
 import express from 'express';
 import multer from 'multer';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { analyzeNote } from './public/js/note-model.js';
 import { constants } from 'node:fs';
 import { copyFile, lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -112,7 +113,22 @@ function subjectFields(data) {
     color: choice(data.color ?? 'sage', colors, 'subject color'),
     description: string(data.description, 'Description', 400).trim(),
     notes: string(data.notes, 'Notes', 100000),
+    ...(data.flashcardStats === undefined ? {} : { flashcardStats: flashcardStatsFields(data.flashcardStats) }),
   };
+}
+
+function flashcardStatsFields(input) {
+  const stats = {};
+  for (const [id, entry] of Object.entries(object(input))) {
+    if (!/^[a-f0-9]{64}$/.test(id)) invalid('Invalid flashcard ID.');
+    const item = object(entry);
+    stats[id] = {
+      lastResult: choice(item.lastResult, ['again', 'good'], 'recall result'),
+      streak: wholeNumber(item.streak, 0, Number.MAX_SAFE_INTEGER, 'Recall streak'),
+      reviewedAt: timestamp(item.reviewedAt),
+    };
+  }
+  return stats;
 }
 
 function subtaskItemFields(data) {
@@ -895,6 +911,29 @@ app.get('/api/subjects/:id/export-md', (req, res) => {
   const subject = find(workspace.subjects, req.params.id);
   const { filename, markdown } = exportSubjectMarkdown(subject, workspace);
   res.attachment(filename).type('text/markdown').send(markdown);
+});
+
+app.put('/api/subjects/:id/flashcards/:cardId/review', async (req, res) => {
+  const body = object(req.body);
+  const result = choice(body.result, ['again', 'good'], 'recall result');
+  const reviewedAt = timestamp(body.reviewedAt);
+  const { cardId } = req.params;
+  if (!/^[a-f0-9]{64}$/.test(cardId)) invalid('Invalid flashcard ID.');
+  const stats = await update(draft => {
+    if (body.workspaceId !== draft.workspaceId) throw new RequestError(409, 'The workspace has been replaced.');
+    const subject = find(draft.subjects, req.params.id);
+    const exists = analyzeNote(subject.notes).cards.some(card => createHash('sha256').update(card.key).digest('hex') === cardId);
+    if (!exists) throw new RequestError(409, 'This card changed. Reopen Quick Recall to study the saved notes.');
+    const history = subject.flashcardStats ??= {};
+    const previous = history[cardId];
+    if (previous?.reviewedAt === reviewedAt && previous.lastResult === result) return previous;
+    if (previous && Date.parse(previous.reviewedAt) >= Date.parse(reviewedAt)) {
+      throw new RequestError(409, 'This card has a newer review. Reopen Quick Recall.');
+    }
+    const streak = result === 'good' ? Math.min(Number.MAX_SAFE_INTEGER, (previous?.streak ?? 0) + 1) : 0;
+    return history[cardId] = { lastResult: result, streak, reviewedAt };
+  });
+  res.json(stats);
 });
 
 app.post('/api/workspace/:action', async (req, res) => {
@@ -1728,6 +1767,16 @@ async function restoreWorkspace(input, draft, addedFiles, snapshotName) {
 }
 
 app.use('/api', (_req, _res, next) => next(new RequestError(404, 'API endpoint not found.')));
+for (const [route, file] of Object.entries({
+  '/vendor/marked.js': 'marked/lib/marked.esm.js',
+  '/vendor/purify.js': 'dompurify/dist/purify.es.mjs',
+  '/vendor/highlight.js': '@highlightjs/cdn-assets/es/highlight.min.js',
+  '/vendor/katex/katex.mjs': 'katex/dist/katex.mjs',
+  '/vendor/katex/katex.min.css': 'katex/dist/katex.min.css',
+})) {
+  app.get(route, (_req, res) => res.sendFile(path.join(root, 'node_modules', file)));
+}
+app.use('/vendor/katex/fonts', express.static(path.join(root, 'node_modules/katex/dist/fonts')));
 app.use(express.static(path.join(root, 'public')));
 app.use((error, _req, res, next) => {
   if (res.headersSent) return next(error);

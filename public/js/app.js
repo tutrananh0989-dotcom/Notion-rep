@@ -7,6 +7,7 @@ import { captureBar, createInbox, inboxPage } from './inbox.js';
 import { normalizeTag, readingStatuses } from './knowledge.js';
 import { tagCounts, tagEditor } from './knowledge-ui.js';
 import { createPreview } from './preview.js';
+import { createNoteStudio } from './note-studio.js';
 import { createReviewActions, dueReviewCount, reviewPage } from './review.js';
 import { roadmapDrawer, roadmapDrawerMeta, roadmapPage, roadmapTasks } from './roadmap.js';
 import { subtaskManager, todayActionCount, todayPage } from './today.js';
@@ -40,6 +41,7 @@ let dropRow;
 const focus = createFocusStudio({ main, getData: () => data, mutate, notify });
 const analytics = createAnalytics({ main, getData: () => data, mutate, render, notify });
 const preview = createPreview({ main, getData: () => data, mutate });
+const studio = createNoteStudio({ getData: () => data, mutate, flushSplit: preview.flush });
 const inboxActions = createInbox({ getData: () => data, mutate, openSubjectForm: editSubject, flushNotes: preview.flush });
 const reviewActions = createReviewActions({ getData: () => data, mutate, notify, openSubjectForm: editSubject });
 const workspaceChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('study-desk.workspace') : null;
@@ -215,7 +217,12 @@ function render() {
     }
     page.innerHTML = content || empty('book-open', 'This item is missing', 'It may have been removed from the workspace.',
       '<a class="button" href="#/">Go to dashboard</a>');
-    if (split) preview.sync(subject, split);
+    if (split) {
+      preview.sync(subject, split);
+      const pane = main.querySelector('#subject-split');
+      pane.querySelector('.backlinks')?.remove();
+      pane.append(page.querySelector('.backlinks'));
+    }
     if (current.section === 'settings') loadBackups(page.querySelector('#backup-list'));
   }
   if (captureDraft) {
@@ -248,6 +255,7 @@ function render() {
     notes.elements.notes.value = notesDraft.elements.notes.value;
     notes.dataset.dirty = 'true';
   }
+  studio.sync();
   syncRoadmapDrawer();
   refreshIcons();
   if (selector && !active.isConnected) (document.querySelector(selector) || main).focus({ preventScroll: true });
@@ -1110,7 +1118,9 @@ document.addEventListener('submit', async event => {
   const button = form.querySelector('button[type="submit"]');
   button.disabled = true;
   try {
-    await save('subjects', form.dataset.id, { notes: form.elements.notes.value }, 'Notes saved.');
+    const fields = { notes: form.elements.notes.value, workspaceId: data.workspaceId };
+    await preview.flush(form.dataset.id);
+    await save('subjects', form.dataset.id, fields, 'Notes saved.');
   } catch (error) {
     notify(error.message, true);
   } finally {

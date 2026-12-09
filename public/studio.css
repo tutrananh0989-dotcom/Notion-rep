@@ -1,0 +1,77 @@
+.notes-panel .notes-panel-head { align-items: center; margin-bottom: 18px; }
+.notes-panel .notes-panel-head label { color: var(--muted); font-size: .78rem; font-weight: 500; }
+.notes-panel-head h2 { font: 600 clamp(1.5rem, 3vw, 2rem)/1.2 Georgia, serif; margin-top: 3px; }
+.studio-toolbar, #notes-form .notes-actions, .graph-selection, .recall-progress {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+}
+.studio-toolbar { padding: 10px 0; border-top: 1px solid var(--border); }
+#notes-form .notes-actions small, .recall-card small, .recall-progress, .graph-selection p { color: var(--muted); font-size: .82rem; }
+#notes-form textarea { padding: 16px; font: .94rem/1.7 ui-monospace, Consolas, monospace; tab-size: 4; }
+#notes-form [hidden], #note-completions[hidden] { display: none; }
+.note-preview { min-height: 230px; padding: 16px; background: var(--canvas); border: 1px solid var(--border); border-radius: 7px; }
+.studio-markdown { line-height: 1.65; overflow-wrap: anywhere; overflow-x: auto; }
+.studio-markdown > :first-child { margin-top: 0; }
+.studio-markdown :is(p, ul, ol, pre, table, details, blockquote) { margin: .65em 0; }
+.studio-markdown :is(h1, h2, h3, h4, h5, h6) { font-weight: 680; margin: 1em 0 .35em; line-height: 1.25; }
+.studio-markdown h1 { font-size: 1.8em; }
+.studio-markdown h2 { font-size: 1.5em; }
+.studio-markdown h3 { font-size: 1.25em; }
+.studio-markdown a, .backlinks a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.studio-markdown ul { list-style: disc; padding-left: 1.5em; }
+.studio-markdown ol { list-style: decimal; padding-left: 1.5em; }
+.studio-markdown img { max-width: 100%; height: auto; }
+.studio-markdown table { border-collapse: collapse; }
+.studio-markdown :is(th, td) { border: 1px solid var(--strong-border); padding: .3em .75em; }
+.studio-markdown th, .studio-markdown pre, .studio-markdown code, .studio-markdown details { background: var(--hover); }
+.studio-markdown code { border-radius: 3px; padding: .1em .25em; font: .9em/1.6 ui-monospace, Consolas, monospace; }
+.studio-markdown pre { padding: 12px; overflow: auto; border-radius: 6px; }
+.studio-markdown pre code { background: none; padding: 0; }
+.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-section { color: #79488c; }
+.hljs-string, .hljs-attr, .hljs-regexp { color: #38623f; }
+.hljs-title, .hljs-number, .hljs-built_in, .hljs-type { color: #235e86; }
+.hljs-comment { color: var(--muted); font-style: italic; }
+[data-theme="dark"] :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-section) { color: #d9a8eb; }
+[data-theme="dark"] :is(.hljs-string, .hljs-attr, .hljs-regexp) { color: #a5d6a7; }
+[data-theme="dark"] :is(.hljs-title, .hljs-number, .hljs-built_in, .hljs-type) { color: #9acbf0; }
+.studio-markdown details, .studio-markdown blockquote { border-inline-start: 3px solid var(--strong-border); padding: .45em .9em; }
+.studio-markdown summary, .backlinks summary { cursor: pointer; font-weight: 600; }
+.studio-markdown .note-callout { background: var(--hover); border-radius: 4px; }
+.callout-note { border-color: #779eb4 !important; }
+.callout-tip { border-color: #80a176 !important; }
+.callout-warning { border-color: #bd914f !important; }
+.studio-markdown .wiki-pill { text-decoration: none; border-radius: 4px; padding: .08em .35em; background: var(--active); }
+.wiki-missing { color: var(--muted); border-bottom: 1px dashed var(--subtle); }
+.katex-display { overflow-x: auto; overflow-y: hidden; padding: .25em; }
+.backlinks { margin: 16px 0; border-top: 1px solid var(--border); padding: 14px 2px; }
+.backlinks :is(summary span, small, p) { font-weight: 400; color: var(--muted); margin-left: .5em; }
+.backlinks :is(p, li) { margin-top: .5em; font-size: .88rem; }
+#note-completions, #knowledge-dialog {
+  color: var(--text); background: var(--surface); border: 1px solid var(--strong-border);
+  border-radius: 10px; box-shadow: 0 10px 40px #17191629;
+}
+#note-completions { position: fixed; z-index: 60; padding: 4px; width: min(320px, calc(100vw - 12px)); max-height: min(260px, 40vh); overflow: auto; }
+#note-completions [role=option] { padding: 7px 10px; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
+#note-completions [aria-selected=true], #note-completions [role=option]:hover { background: var(--active); }
+#note-completions small { display: block; color: var(--muted); }
+#knowledge-dialog { position: fixed; inset: 0; width: min(740px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; }
+#knowledge-dialog::backdrop { background: #171d1980; }
+.recall-body, .recall-complete { padding: clamp(16px, 4vw, 32px); }
+.recall-progress progress { width: 40%; height: 5px; accent-color: var(--accent); }
+.recall-card { display: grid; align-content: center; gap: 10px; min-height: 180px; margin: 16px 0; padding: 24px; cursor: pointer; border: 1px solid var(--border); border-radius: 8px; background: var(--canvas); }
+.recall-card .studio-markdown { font-size: 1.13rem; }
+.recall-actions { display: flex; justify-content: center; gap: 10px; }
+.recall-complete { display: grid; justify-items: center; gap: 14px; }
+.recall-complete h3 { font: 600 1.6rem Georgia, serif; }
+.graph-legend { display: flex; gap: 18px; padding: 14px 18px; color: var(--muted); font-size: .82rem; }
+.graph-legend span::before { content: ''; display: inline-block; width: 22px; margin-right: 6px; vertical-align: middle; border-top: 2px solid var(--accent); }
+.graph-legend span + span::before { border-top-style: dashed; }
+.graph-scroll { overflow: auto; max-height: 58vh; background: var(--canvas); }
+.note-graph { display: block; width: 100%; }
+.note-graph line { stroke: var(--accent); stroke-width: 2px; }
+.note-graph .shared { stroke-dasharray: 5 5; }
+.note-graph g { cursor: pointer; }
+.note-graph circle { fill: var(--tone-bar); stroke: var(--tone-ink); stroke-width: 2px; }
+.note-graph text { fill: var(--text); font-size: 13px; }
+.note-graph [aria-pressed=true] circle, .note-graph g:focus circle { stroke-width: 5px; }
+.note-graph .is-dim { opacity: .32; }
+.graph-selection { padding: 14px 18px; border-top: 1px solid var(--border); }

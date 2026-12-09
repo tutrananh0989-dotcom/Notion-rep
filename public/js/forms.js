@@ -34,7 +34,7 @@ export function subjectForm(subject = {}) {
     '<datalist id="subject-icons">' + Object.entries(subjectIcons).map(([code, label]) => option(code, label)).join('') + '</datalist>' +
     '<fieldset class="color-field"><legend>Color tag</legend><div class="color-options">' + palette + '</div></fieldset>' +
     field('description', 'Description', textarea('description', subject.description, 'maxlength="400" rows="2" placeholder="What are you studying?"'), 'full-field') +
-    field('notes', 'Notes', textarea('notes', subject.notes, 'maxlength="100000" rows="3" placeholder="Plain text or Markdown"'), 'full-field');
+    field('notes', 'Notes', textarea('notes', subject.notes, 'data-subject-editor maxlength="100000" rows="3" placeholder="Plain text or Markdown"'), 'full-field');
 }
 
 export function taskForm(subjects, task = {}) {
